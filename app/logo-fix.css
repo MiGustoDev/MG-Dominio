@@ -1,0 +1,16 @@
+.logo {
+  width: 190px;
+  height: 72px;
+}
+
+.logo img {
+  width: 1050px;
+  left: -760px;
+  top: -55px;
+}
+
+@media (max-width: 1100px) {
+  .logo {
+    width: 54px;
+  }
+}

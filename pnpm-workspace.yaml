@@ -4,9 +4,6 @@ minimumReleaseAgeIgnoreMissingTime: false
 trustLockfile: false
 strictDepBuilds: true
 allowBuilds:
-  '@aws-amplify/hosting': set this to true or false
-  '@parcel/watcher': set this to true or false
-  core-js: set this to true or false
   esbuild: true
   fsevents: true
   sharp: true

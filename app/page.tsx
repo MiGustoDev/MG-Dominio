@@ -1635,21 +1635,11 @@ function SalesSection({
         workbook.Sheets[workbook.SheetNames[0]],
         { header: 1, defval: "" },
       );
-      const header = matrix[0] || [];
-      const totalRow = matrix.find(
-        (line) => normalizeText(String(line[0] || "")) === "total",
-      );
-      const totalColumn = header.findIndex(
-        (cell, index) => index > 1 && normalizeText(String(cell)) === "total",
-      );
-      if (!totalRow || totalColumn < 3) {
-        throw new Error("No encontré la fila TOTAL del reporte de unidades.");
-      }
-      const values = header
-        .slice(2, totalColumn)
-        .map((_, index) => reportNumber(totalRow[index + 2]));
+      const { values } = dailyUnitsFromMatrix(matrix);
       if (values.length < 7 || values.every((value) => value === 0)) {
-        throw new Error("El reporte no contiene siete días con unidades.");
+        throw new Error(
+          "El reporte no contiene siete días con unidades. Descargalo para una sola semana, con las siete fechas visibles.",
+        );
       }
       setRows(rows.map((row, index) => ({ ...row, units: values[index] ?? 0 })));
       setUnitsMessage(
@@ -1675,31 +1665,36 @@ function SalesSection({
       // Data Live exports "Ventas volumen" horizontally: each dated column is
       // one day and the TOTAL row contains the projected units for that day.
       if (!history.length) {
-        const reportHeader = matrix.find((line) =>
-          line.some((cell) => normalizeText(String(cell)) === "idproducto") &&
-          line.some((cell) => normalizeText(String(cell)) === "total"),
+        const { header: reportHeader, values } = dailyUnitsFromMatrix(matrix);
+        const productColumn = reportHeader.findIndex(
+          (cell) => normalizeText(String(cell)) === "producto",
         );
-        const totalColumn = reportHeader?.findIndex(
-          (cell) => normalizeText(String(cell)) === "total",
-        ) ?? -1;
-        const totalRow = matrix.find(
-          (line) => normalizeText(String(line[0] || "")) === "total",
+        const totalColumn = reportHeader.findIndex(
+          (cell, index) => index > productColumn && normalizeText(String(cell)) === "total",
         );
         const currentDate = rows.find((row) => row.date)?.date;
-        if (reportHeader && totalRow && totalColumn > 2 && currentDate) {
+        if (reportHeader.length && values.length && totalColumn > productColumn + 1 && currentDate) {
           const current = new Date(`${currentDate}T00:00:00Z`);
-          history = reportHeader.slice(2, totalColumn).map((heading, index) => {
+          const headings = reportHeader.slice(productColumn + 1, totalColumn);
+          const parsedDates = headings.map((heading) => {
             const match = String(heading).match(/(\d{1,2})[\/-](\d{1,2})(?:[\/-](\d{2,4}))?/);
-            if (!match) return { date: "", units: 0 };
+            if (!match) return "";
             const monthNumber = Number(match[2]);
             let year = match[3]
               ? Number(match[3].length === 2 ? `20${match[3]}` : match[3])
               : current.getUTCFullYear();
             if (!match[3] && monthNumber > current.getUTCMonth() + 1) year -= 1;
-            return {
-              date: `${year}-${String(monthNumber).padStart(2, "0")}-${match[1].padStart(2, "0")}`,
-              units: reportNumber(totalRow[index + 2]),
-            };
+            return `${year}-${String(monthNumber).padStart(2, "0")}-${match[1].padStart(2, "0")}`;
+          });
+          const anchorIndex = parsedDates.findIndex(Boolean);
+          history = headings.map((_, index) => {
+            let date = parsedDates[index];
+            if (!date && anchorIndex >= 0) {
+              const inferred = new Date(`${parsedDates[anchorIndex]}T00:00:00Z`);
+              inferred.setUTCDate(inferred.getUTCDate() + index - anchorIndex);
+              date = inferred.toISOString().slice(0, 10);
+            }
+            return { date, units: values[index] || 0 };
           }).filter((item) => item.date && item.units > 0);
         }
       }
@@ -1759,7 +1754,8 @@ function SalesSection({
               accept=".xlsx,.xls,.csv"
               onChange={(e) => {
                 const file = e.target.files?.[0];
-                if (file) void importExcel(file);
+                const input = e.currentTarget;
+                if (file) void importExcel(file).finally(() => { input.value = ""; });
               }}
             />
           </label>
@@ -1771,7 +1767,8 @@ function SalesSection({
               accept=".xlsx,.xls,.csv"
               onChange={(e) => {
                 const file = e.target.files?.[0];
-                if (file) void importProjection(file);
+                const input = e.currentTarget;
+                if (file) void importProjection(file).finally(() => { input.value = ""; });
               }}
             />
           </label>
@@ -1800,7 +1797,8 @@ function SalesSection({
               accept=".xlsx,.xls,.csv"
               onChange={(e) => {
                 const file = e.target.files?.[0];
-                if (file) void importUnits(file);
+                const input = e.currentTarget;
+                if (file) void importUnits(file).finally(() => { input.value = ""; });
               }}
             />
           </label>
@@ -1812,7 +1810,8 @@ function SalesSection({
               accept=".xlsx,.xls,.csv"
               onChange={(e) => {
                 const file = e.target.files?.[0];
-                if (file) void importUnitsProjection(file);
+                const input = e.currentTarget;
+                if (file) void importUnitsProjection(file).finally(() => { input.value = ""; });
               }}
             />
           </label>
@@ -2108,10 +2107,60 @@ function SummaryCostCard({
   );
 }
 
-const recordValue = (record: Record<string, unknown>, names: string[]) =>
-  Object.entries(record).find(([key]) =>
-    names.includes(normalizeText(key)),
-  )?.[1];
+const recordValue = (record: Record<string, unknown>, names: string[]) => {
+  const entries = Object.entries(record);
+  for (const name of names) {
+    const normalizedName = normalizeText(name);
+    const match = entries.find(([key]) => normalizeText(key) === normalizedName);
+    if (match) return match[1];
+  }
+  return undefined;
+};
+
+const dailyUnitsFromMatrix = (matrix: unknown[][]) => {
+  const reportHeader = matrix.find((line) =>
+    line.some((cell) => normalizeText(String(cell)) === "producto") &&
+    line.some((cell) => normalizeText(String(cell)) === "total"),
+  );
+  if (!reportHeader) return { header: [] as unknown[], values: [] as number[] };
+
+  const productColumn = reportHeader.findIndex(
+    (cell) => normalizeText(String(cell)) === "producto",
+  );
+  const totalColumn = reportHeader.findIndex(
+    (cell, index) =>
+      index > productColumn && normalizeText(String(cell)) === "total",
+  );
+  if (productColumn < 0 || totalColumn <= productColumn + 1) {
+    return { header: reportHeader, values: [] as number[] };
+  }
+
+  const dayColumns = Array.from(
+    { length: totalColumn - productColumn - 1 },
+    (_, index) => productColumn + 1 + index,
+  );
+  const totalRows = matrix.filter((line) =>
+    normalizeText(String(line[0] || "")).startsWith("total"),
+  );
+  const scored = totalRows.map((line, index) => ({
+    line,
+    index,
+    sum: dayColumns.reduce(
+      (total, column) => total + Math.max(0, reportNumber(line[column])),
+      0,
+    ),
+  }));
+  const grandTotal = scored.sort(
+    (a, b) => b.sum - a.sum || b.index - a.index,
+  )[0]?.line;
+
+  return {
+    header: reportHeader,
+    values: grandTotal
+      ? dayColumns.map((column) => reportNumber(grandTotal[column]))
+      : [],
+  };
+};
 const reportDateValue = (value: unknown, XLSX: any) => {
   if (typeof value === "number") {
     const d = XLSX.SSF.parse_date_code(value);
@@ -2149,6 +2198,8 @@ async function readReport(file: File) {
     "fecha", "dia", "producto", "denominacion", "total", "cantidad",
     "venta", "venta real", "venta proyectada", "importe", "total vtas", "unidades",
     "unidades vendidas", "comandas", "comandas reales", "tot. comandas", "pedidos",
+    "gasto", "concepto", "detalle", "descripcion", "monto", "valor",
+    "tipo gasto", "grupo de gasto", "categoria",
   ];
   let headerRow = 0;
   let bestKnown = -1;
@@ -2451,6 +2502,7 @@ function ExpenseDetail({
   const weekStart = salesRows[0]?.date || "";
   const weekEnd = salesRows.at(-1)?.date || "";
   const [importing, setImporting] = useState(false);
+  const [importMessage, setImportMessage] = useState("");
   const entries = data.expenseEntries || [];
   const apply = (next: ExpenseEntry[]) =>
     setData({
@@ -2463,6 +2515,7 @@ function ExpenseDetail({
     });
   const upload = async (file: File) => {
     setImporting(true);
+    setImportMessage("Procesando el reporte…");
     try {
       const { XLSX, records } = await readReport(file);
       const allParsed = records
@@ -2479,17 +2532,35 @@ function ExpenseDetail({
             recordValue(r, ["importe", "monto", "total", "valor"]),
           ),
         };})
-        .filter((r) => r.amount !== 0 && r.date && r.concept && r.date >= weekStart && r.date <= weekEnd);
+        .filter((r) => r.amount !== 0 && r.date && r.concept);
+      const inSelectedWeek = allParsed.filter(
+        (r) => r.date >= weekStart && r.date <= weekEnd,
+      );
+      if (!allParsed.length) {
+        throw new Error("No encontré gastos con fecha, descripción e importe en el archivo.");
+      }
+      if (!inSelectedWeek.length) {
+        throw new Error(
+          `El archivo tiene ${allParsed.length} gastos, pero ninguno corresponde al período ${displayDate(weekStart)} al ${displayDate(weekEnd)}.`,
+        );
+      }
       const isCommission = (r: ExpenseEntry) => /comisi[oó]n|agencia/.test(normalizeText(`${r.concept} ${r.category}`));
       const isSalary = (r: ExpenseEntry) => /sueldo|jornal|horas? moto|pago moto/.test(normalizeText(`${r.concept} ${r.category}`)) && !isCommission(r);
-      const salaries = allParsed.filter(isSalary).reduce((sum, r) => sum + r.amount, 0);
-      const commission = allParsed.filter(isCommission).reduce((sum, r) => sum + r.amount, 0);
-      const parsed = allParsed.filter((r) => !isSalary(r) && !isCommission(r));
+      const salaries = inSelectedWeek.filter(isSalary).reduce((sum, r) => sum + r.amount, 0);
+      const commission = inSelectedWeek.filter(isCommission).reduce((sum, r) => sum + r.amount, 0);
+      const parsed = inSelectedWeek.filter((r) => !isSalary(r) && !isCommission(r));
       setDelivery({
         ...delivery,
         tePido: { ...delivery.tePido, salaries, commission },
       });
       apply(parsed);
+      setImportMessage(
+        `${inSelectedWeek.length} gastos leídos para la semana · ${parsed.length} quedan en gastos del local${salaries || commission ? " · sueldos y comisión se trasladaron a Delivery" : ""}.`,
+      );
+    } catch (error) {
+      setImportMessage(
+        error instanceof Error ? error.message : "No pude leer el reporte de gastos.",
+      );
     } finally {
       setImporting(false);
     }
@@ -2519,6 +2590,7 @@ function ExpenseDetail({
           onFile={upload}
         />
       </div>
+      {importMessage && <p className="help">{importMessage}</p>}
       <EntryStats items={entries.length} amount={data.expenses} />
       <DetailRows
         headers={["Fecha", "Descripción del reporte", "Concepto editable", "Importe", ""]}
@@ -2966,7 +3038,12 @@ function UploadButton({
         disabled={disabled}
         onChange={(e) => {
           const f = e.target.files?.[0];
-          if (f) void onFile(f);
+          const input = e.currentTarget;
+          if (f) {
+            void Promise.resolve(onFile(f)).finally(() => {
+              input.value = "";
+            });
+          }
         }}
       />
     </label>

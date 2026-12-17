@@ -1,126 +1,158 @@
-# vinext-starter
+<div align="center">
 
-A clean full-stack starter running on [vinext](https://github.com/cloudflare/vinext), with optional Cloudflare D1 and Drizzle support.
+# Mi Gusto · Tiendas Propias
 
-## Prerequisites
+**Tablero de gestión operativa y financiera para supervisores de Tiendas Propias**
 
-- Node.js `>=22.13.0`
-- Portable: Windows, macOS, or Linux; no Bash required
-- Managed Linux: managed Linux runtime with Bash, `flock`, `curl`, `sha256sum`, and GNU `timeout`
-- Git is required only for publishing
+![Next.js](https://img.shields.io/badge/Next.js-16.3-000000?style=flat-square&logo=nextdotjs&logoColor=white)
+![React](https://img.shields.io/badge/React-19.2-149ECA?style=flat-square&logo=react&logoColor=white)
+![TypeScript](https://img.shields.io/badge/TypeScript-5.9-3178C6?style=flat-square&logo=typescript&logoColor=white)
+![Cloudflare Workers](https://img.shields.io/badge/Cloudflare_Workers-D1-F38020?style=flat-square&logo=cloudflare&logoColor=white)
+![Drizzle ORM](https://img.shields.io/badge/Drizzle_ORM-0.45-C5F74F?style=flat-square&logo=drizzle&logoColor=black)
+![Tailwind CSS](https://img.shields.io/badge/Tailwind_CSS-v4-06B6D4?style=flat-square&logo=tailwindcss&logoColor=white)
 
-## Sites Lifecycle
+</div>
 
-The Sites initializer copies the shared starter and selects managed-linux only when `SITES_MANAGED_LINUX_CONTAINER=1`; otherwise it selects portable. It saves the selection only in ignored `.sites-runtime/execution-profile.json`. Both profiles copy/configure first, then use the plugin's separate `install-dependencies.mjs` step to measure installation independently. Edit source under `app/` and follow the Sites skill for installation, preview, builds, and publishing.
+---
 
-Run `node <plugin-root>/scripts/configure-execution-profile.mjs` only when the profile is unknown for the current checkout and environment. Profile changes do not alter tracked source or require reinstalling otherwise-valid dependencies; restart an existing preview to use the new selection. Do not commit or upload `.sites-runtime/`.
+## Descripción
 
-This starter does not use `wrangler.jsonc`.
+Aplicación web full-stack diseñada para centralizar el seguimiento semanal de las tiendas propias de **Mi Gusto** (**Villa Crespo**, **Vicente López** y **Cañitas**). Permite importar reportes reales de **Data Live** (Excel y PDF), procesar unidades vendidas y gastos operativos, separar costos de delivery, administrar la matriz de precios y conservar el historial de indicadores en **Cloudflare D1**.
 
-`install:ci` runs `npm ci` once against the shared lockfile, disables parent-workspace discovery, and includes required dev/optional dependencies despite production/omit settings. Sharp defaults to prebuilt binaries unless explicitly configured otherwise. Do not overlap installers.
+> La aplicación se sirve bajo el base path `/operaciones/tiendaspropias`.
 
-- **Portable:** Preserve host HOME, npm cache, registry, proxy, temporary paths, retry/concurrency settings, and lifecycle-script policy. Use `--prefer-offline --no-audit --no-fund`.
-- **Managed Linux:** Use the existing project-local HOME/cache/tmp setup and Linux install lock, tarball preflight, and timeout. Restore the image-seeded npm cache only when its lockfile hash matches; retain network fallback. Builds keep their existing timeout. These helpers are not invoked by the portable profile.
+---
 
-`scripts/sites-env.mjs` preserves the caller's HOME, npm cache, proxy, XDG, and temporary-directory configuration while defaulting Wrangler and Miniflare state to the checkout. If npm reports an unwritable cache, select a writable path with `npm_config_cache` for that install. The `dev` and `start` scripts also keep Wrangler logs inside the checkout. Generated `.sites-runtime/` and `.wrangler/` directories are disposable and ignored by Git.
+## Funcionalidades principales
 
-On portable, `npm run dev` uses `vinext dev` with HMR, starting at port 5173. Vinext records the running server in ignored `.vinext/` state, rejects an ordinary duplicate launch, and recovers stale state after a stopped process; exactly simultaneous starts can race. Pass `--port <port>` or `--hostname <host>` after `npm run dev --` when needed; keep portable previews on loopback.
+- **Carga semanal de unidades:** lectura de reportes Excel/PDF de Data Live con detección de totales generales de 7 días y encabezados mixtos.
+- **Carga y clasificación de gastos:** importación filtrada por semana, priorización por `Tipo Gasto`, conversión de importes y separación automática de sueldos/comisiones para **Gestión de Delivery**.
+- **Matriz compartida de precios:** administración de precios base y presentaciones por producto (`product_prices`).
+- **Visualización e indicadores:** gráficos interactivos con Recharts y métricas consolidadas por tienda, mes y semana.
+- **Persistencia histórica:** almacenamiento en SQLite distribuido (**Cloudflare D1**) con esquema tipado mediante **Drizzle ORM** y datos iniciales recuperados en `data/`.
 
-For browser QA on managed Linux, use `sites-preview start`. The project's dev script runs Vite and accepts the supervisor's `--host 0.0.0.0 --port 4173 --strictPort` arguments. The internal browser uses `http://terminal.local:4173/`; it is not a user-facing URL. The supervisor owns the preview lifecycle. The ignored local profile survives the supervisor's cleared process environment.
+---
 
-The portable profile simulates ChatGPT sign-in only for loopback development requests. Visit `/signin-with-chatgpt?return_to=/` to sign in as `local_seedy` (`seedy@sites.test`, display name `Seedy`) and `/signout-with-chatgpt?return_to=/` to sign out. The development cookie preserves that identity across server restarts. Mock auth is disabled in the managed-linux profile and is not included in production builds; hosted authentication remains dispatch-owned.
+## Stack tecnológico
 
-The Worker uses `vinext/server/fetch-handler`, including Vinext's config-aware image handling. After building, `npm start` runs that Worker locally through Wrangler on `127.0.0.1`, sharing `.wrangler/state` with dev preview and local D1 migrations; it does not deploy the site or simulate sign-in. Use the URL printed by the server. Pass `npm start -- --port <port>` to select a different built-preview port.
+| Capa | Tecnología |
+| --- | --- |
+| **Framework & UI** | Next.js 16 (App Router), React 19, TypeScript, Tailwind CSS v4 |
+| **Componentes & Gráficos** | Radix UI / Base UI, Lucide React, Recharts |
+| **Procesamiento de archivos** | SheetJS (`xlsx`), `pdfjs-dist` |
+| **Runtime & Build** | Vinext, Vite 8, Cloudflare Workers, Wrangler 4 |
+| **Base de datos** | Cloudflare D1, Drizzle ORM & Drizzle Kit |
+| **Validación** | React Hook Form, Zod |
 
-Local previews use Miniflare's placeholder `Request.cf` metadata without a network lookup. Set `CLOUDFLARE_CF_FETCH_ENABLED=true` to opt into fetching preview metadata; this setting does not change hosted request metadata.
+---
 
-Local tool usage metrics are disabled by default. Set `WRANGLER_SEND_METRICS=true` to opt in.
+## Requisitos previos
 
-## Included Shape
+- **Node.js** `>= 22.13.0`
+- **pnpm** `11.x` (`corepack enable`)
+- Cuenta de **Cloudflare** (solo necesaria para desplegar en producción con Wrangler y D1 remoto)
 
-- edit site code under `app/`
-- `app/chatgpt-auth.ts` provides optional dispatch-owned ChatGPT sign-in helpers
-- `.openai/hosting.json` declares optional Sites D1 and R2 bindings
-- `vite.config.ts` simulates declared bindings for local development
-- `db/index.ts` reads the D1 binding from the Cloudflare Worker environment
-- `db/schema.ts` starts intentionally empty
-- `@cloudflare/workers-types` provides Worker types; `cloudflare-env.d.ts` declares optional `DB`/`BUCKET` bindings—update these declarations if binding names change
-- `examples/d1/` contains an optional D1 example surface
-- `drizzle.config.ts` supports local migration generation when needed
+---
 
-## Workspace Auth Headers
+## Instalación y ejecución local
 
-Signed-in visitors receive both `oai-authenticated-user-id` and `oai-authenticated-user-email`. Private Sites require every visitor to sign in; public Sites may also have anonymous visitors, for whom neither header is present.
+### 1. Instalar dependencias
 
-The user ID is stable for the same user on the same Site and different across Sites. Use it as the durable user key; use email and name for display or contact purposes.
-
-SIWC-authenticated workspace sites may also receive `oai-authenticated-user-full-name` when the user's SIWC profile has a non-empty `name` claim. The full-name value is percent-encoded UTF-8 and is accompanied by `oai-authenticated-user-full-name-encoding: percent-encoded-utf-8`.
-
-Treat the full name as optional and fall back to email when it is absent:
-
-```tsx
-import { headers } from "next/headers";
-
-export default async function Home() {
-  const requestHeaders = await headers();
-  const userId = requestHeaders.get("oai-authenticated-user-id");
-  const email = requestHeaders.get("oai-authenticated-user-email");
-  const encodedFullName = requestHeaders.get("oai-authenticated-user-full-name");
-  const fullName =
-    encodedFullName &&
-    requestHeaders.get("oai-authenticated-user-full-name-encoding") ===
-      "percent-encoded-utf-8"
-      ? decodeURIComponent(encodedFullName)
-      : null;
-
-  const displayName = fullName ?? email;
-  // ...
-}
+```bash
+pnpm install
 ```
 
-## Optional Dispatch-Owned ChatGPT Sign-In
+### 2. Levantar el proyecto
 
-Import the ready-to-use helpers from `app/chatgpt-auth.ts` when the site needs optional or required ChatGPT sign-in:
+#### Opción A — Runtime completo (Workers + D1 local, recomendado)
 
-- Use `getChatGPTUser()` for optional signed-in UI.
-- Use the returned `userId` as the stable user key for user-owned records; do not use email as a durable identifier.
-- Use `requireChatGPTUser(returnTo)` for server-rendered pages that should send anonymous visitors through Sign in with ChatGPT.
-- In a Server Component, start sign-in with `<a href={chatGPTSignInPath(returnTo)} target="_top">`. The auth helper module is server-only; do not import it into a Client Component.
-- Do not use `fetch`, XHR, a client-side router, or a framework link that can prefetch the sign-in route. SIWC must start as a top-level navigation.
-- Never request the AuthAPI authorization endpoint directly. The dispatch-owned `/signin-with-chatgpt` route must start the SIWC flow.
-- Use `chatGPTSignOutPath(returnTo)` for browser sign-out links or actions.
-- Pass a same-origin relative `returnTo` path for the destination after sign-in or sign-out. The helper validates and safely encodes it.
-- Mark protected pages with `export const dynamic = "force-dynamic"` because they depend on per-request identity headers.
+Compila la aplicación con Vinext y la ejecuta localmente con Wrangler en `http://127.0.0.1:8787/operaciones/tiendaspropias/`:
 
-Dispatch owns `/signin-with-chatgpt`, `/signout-with-chatgpt`, `/callback`, the OAuth cookies, and identity header injection. Do not implement app routes for those reserved paths. Routes that do not import and call the helper remain anonymous-compatible.
-
-SIWC establishes identity only; it does not prove workspace membership. Use the Sites hosting platform's access policy controls for workspace-wide restrictions, or enforce explicit server-side membership or allowlist checks.
-
-Use SIWC for account pages, user-specific dashboards, saved records, and write actions tied to the current ChatGPT user. Leave public content anonymous.
-
-## Local D1 migrations
-
-For a D1-backed local preview, generate SQL with `npm run db:generate`. Build once through the Sites skill's build entrypoint (or `npm run build` for standalone use) to generate `dist/server/wrangler.json`, rebuilding if bindings change. From the project root, apply each pending migration in order:
-
-```sh
-node --import ./scripts/sites-env.mjs ./node_modules/wrangler/bin/wrangler.js d1 execute DB --local --config dist/server/wrangler.json --persist-to .wrangler/state --file drizzle/0000_example.sql
+```bash
+pnpm run build
+pnpm start
 ```
 
-Replace the filename with the pending migration and `DB` with your D1 binding name if different. Use `.wrangler/state`, not `.wrangler/state/v3`; Wrangler adds the versioned directories. Do not replay migrations already applied locally. This updates only the preview database; publishing applies production migrations separately.
+> El estado local de D1 se persiste automáticamente en `.wrangler/state`.
 
-## Diagnostic Commands
+#### Opción B — Desarrollo de UI con HMR rápido
 
-- `npm run install:ci`: perform the one locked dependency install
-- `npm run dev`: start the Vite/Vinext development server
-- `npm run build`: build the deployable Sites artifact
-- `npm run start`: preview the built Worker locally with D1/R2 support
-- `npm run db:generate`: generate Drizzle migrations after schema changes
+Si estás iterando solo sobre interfaz y estilos con recarga instantánea (`http://localhost:3000/operaciones/tiendaspropias/`):
 
-When using the Sites plugin, follow its skill instructions for installation, builds, and publishing. These npm commands remain available for standalone use.
+```bash
+pnpm run dev:next
+```
 
-The portable build runs Vinext directly without a host `timeout` command. The managed-linux build uses `scripts/build-verified.sh` and its existing `SITES_BUILD_TIMEOUT` setting.
+> **Nota:** `pnpm run dev` (`vinext dev`) también está disponible en el puerto `5173`, aunque en Windows puede presentar desconexiones intermitentes (`ECONNRESET`) en el socket local de Miniflare. En ese caso, usá `pnpm run build` + `pnpm start` o `pnpm run dev:next`.
 
-## Learn More
+---
 
-- [vinext Documentation](https://github.com/cloudflare/vinext)
-- [Drizzle D1 Guide](https://orm.drizzle.team/docs/get-started/d1-new)
+## Base de datos y datos históricos
+
+El esquema está definido en [`db/schema.ts`](db/schema.ts) (`dashboard_records` y `product_prices`) y las migraciones SQL se encuentran en [`drizzle/`](drizzle/).
+
+### Cargar migraciones y seed en D1 local
+
+```bash
+npx wrangler d1 execute mi-gusto-propios --local --persist-to .wrangler/state --file=drizzle/0000_charming_king_cobra.sql
+npx wrangler d1 execute mi-gusto-propios --local --persist-to .wrangler/state --file=drizzle/0001_yellow_frightful_four.sql
+npx wrangler d1 execute mi-gusto-propios --local --persist-to .wrangler/state --file=data/seed-current-data.sql
+```
+
+Si actualizás los JSON históricos en `data/`, podés regenerar `data/seed-current-data.sql` con:
+
+```bash
+node data/generate-seed.mjs
+```
+
+---
+
+## Despliegue en producción (Cloudflare)
+
+1. Autenticarse y crear la base D1 en Cloudflare:
+   ```bash
+   npx wrangler login
+   npx wrangler d1 create mi-gusto-propios
+   ```
+2. Configurar el `database_id` devuelto en `dist/server/wrangler.json` manteniendo el binding `DB`.
+3. Aplicar migraciones y datos iniciales en remoto:
+   ```bash
+   npx wrangler d1 execute mi-gusto-propios --remote --file=drizzle/0000_charming_king_cobra.sql
+   npx wrangler d1 execute mi-gusto-propios --remote --file=drizzle/0001_yellow_frightful_four.sql
+   npx wrangler d1 execute mi-gusto-propios --remote --file=data/seed-current-data.sql
+   ```
+4. Publicar el Worker:
+   ```bash
+   pnpm run build
+   npx wrangler deploy --config dist/server/wrangler.json
+   ```
+
+---
+
+## Scripts disponibles
+
+| Comando | Descripción |
+| --- | --- |
+| `pnpm run build` | Compila la app con Vinext/Vite para Cloudflare Workers |
+| `pnpm start` | Inicia el servidor local con Wrangler + D1 persistente |
+| `pnpm run dev` | Inicia el servidor de desarrollo `vinext dev` (puerto `5173`) |
+| `pnpm run dev:next` | Inicia `next dev` con Turbopack (puerto `3000`) |
+| `pnpm run lint` | Ejecuta ESLint sobre el proyecto |
+| `pnpm run db:generate` | Genera nuevas migraciones SQL con Drizzle Kit |
+
+---
+
+## Estructura del proyecto
+
+```text
+├── app/                # Páginas, layouts y estilos (Next.js App Router)
+├── build/              # Plugin de Vite para entorno local
+├── data/               # JSON históricos por tienda/mes y script de seed SQL
+├── db/                 # Conexión a D1 y esquema de Drizzle ORM
+├── drizzle/            # Migraciones SQL generadas
+├── public/             # Assets estáticos e identidad visual
+├── scripts/            # Utilidades de ejecución y entorno
+├── next.config.ts      # Configuración de Next.js y basePath
+├── drizzle.config.ts   # Configuración de Drizzle Kit
+└── vite.config.ts      # Configuración de Vite, Vinext y Cloudflare plugin
+```

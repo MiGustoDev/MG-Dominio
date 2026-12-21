@@ -507,6 +507,7 @@ export default function Dashboard() {
   const [monthly, setMonthly] = useState<any[]>([]);
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState("");
   const [updatedAt, setUpdatedAt] = useState<string>("");
 
   useEffect(() => {
@@ -628,6 +629,7 @@ export default function Dashboard() {
   ) {
     if (store === "all") return;
     setSaving(true);
+    setSaveError("");
     try {
       const json = await saveDashboardRecord({
         store,
@@ -636,6 +638,10 @@ export default function Dashboard() {
         section: sectionName,
         data,
       });
+      if (!json.ok) {
+        setSaveError("No se pudo guardar en la base de datos. Si adjuntaste un PDF muy pesado, probá con uno más liviano.");
+        return;
+      }
       setUpdatedAt(json.updatedAt);
       await loadData();
     } finally {
@@ -645,11 +651,16 @@ export default function Dashboard() {
   async function saveCostsAndDelivery() {
     if (store === "all") return;
     setSaving(true);
+    setSaveError("");
     try {
-      await Promise.all([
+      const [costsRes, deliveryRes] = await Promise.all([
         saveDashboardRecord({ store, month, week, section: "rentabilidad", data: costs }),
         saveDashboardRecord({ store, month, week, section: "delivery", data: delivery }),
       ]);
+      if (!costsRes.ok || !deliveryRes.ok) {
+        setSaveError("No se pudo guardar en la base de datos. Revisá tu conexión e intentá nuevamente.");
+        return;
+      }
       await loadData();
     } finally {
       setSaving(false);
@@ -773,6 +784,11 @@ export default function Dashboard() {
                 <>
                   <Loader2 size={12} className="spin" />
                   Cargando
+                </>
+              ) : saveError ? (
+                <>
+                  <i style={{ background: "#b91c1c" }} />
+                  <span style={{ color: "#b91c1c" }}>{saveError}</span>
                 </>
               ) : (
                 <>
@@ -1174,7 +1190,17 @@ function AuditSummary({ audit }: { audit?: OperationData & { week: string } }) {
           <strong>{audit.auditFileName || "Auditoría cargada"}</strong>
           <span>Semana {audit.week}{audit.auditDate ? ` · ${displayDate(audit.auditDate)}` : ""}</span>
         </div>
-        {audit.auditFileData && <a href={audit.auditFileData} target="_blank" rel="noreferrer">Abrir PDF</a>}
+                {audit.auditFileData && (
+          <a
+            href="#abrir-pdf"
+            onClick={(e) => {
+              e.preventDefault();
+              openPdfDataUrl(audit.auditFileData!, audit.auditFileName || "auditoria.pdf");
+            }}
+          >
+            Abrir PDF
+          </a>
+        )}
       </div>
       {findings.length > 0 ? (
         <div className="audit-insight-grid">
@@ -2183,7 +2209,39 @@ async function readReport(file: File) {
     type: "array",
     cellDates: false,
   });
-  const sheet = workbook.Sheets[workbook.SheetNames[0]];
+  const known = [
+    "fecha", "dia", "producto", "denominacion", "total", "cantidad",
+    "venta", "venta real", "venta proyectada", "importe", "total vtas", "unidades",
+    "unidades vendidas", "comandas", "comandas reales", "tot. comandas", "pedidos",
+    "gasto", "concepto", "detalle", "descripcion", "monto", "valor",
+    "tipo gasto", "grupo de gasto", "categoria",
+    "nombre", "nombre y apellido", "apellido y nombre", "apellido", "nombre completo",
+    "empleado", "colaborador", "personal", "staff", "puesto", "cargo", "rol",
+    "posicion", "funcion", "estado", "situacion", "condicion", "legajo", "dni",
+    "cuil", "sector", "area",
+  ];
+  const scoreSheetMatrix = (rows: unknown[][]) => {
+    let bestRow = 0;
+    let bestKnown = -1;
+    let bestFilled = -1;
+    rows.slice(0, 30).forEach((row, index) => {
+      const knownScore = row.filter((cell) =>
+        known.includes(normalizeText(String(cell))),
+      ).length;
+      const filledScore = row.filter((cell) => String(cell).trim()).length;
+      if (
+        knownScore > bestKnown ||
+        (knownScore === bestKnown && filledScore > bestFilled)
+      ) {
+        bestKnown = knownScore;
+        bestFilled = filledScore;
+        bestRow = index;
+      }
+    });
+    return { headerRow: bestRow, bestKnown, bestFilled };
+  };
+
+  let sheet = workbook.Sheets[workbook.SheetNames[0]];
   const sourceText = new TextDecoder("utf-8").decode(bytes);
   const isHtmlReport = /<table[\s>]/i.test(sourceText);
   const htmlMatrix = isHtmlReport
@@ -2191,33 +2249,28 @@ async function readReport(file: File) {
         .map((row) => Array.from(row.querySelectorAll("th,td")).map((cell) => cell.textContent?.trim() || ""))
         .filter((row) => row.some((cell) => cell))
     : [];
-  const matrix: unknown[][] = isHtmlReport
+  let matrix: unknown[][] = isHtmlReport
     ? htmlMatrix
     : XLSX.utils.sheet_to_json<unknown[]>(sheet, { header: 1, defval: "" });
-  const known = [
-    "fecha", "dia", "producto", "denominacion", "total", "cantidad",
-    "venta", "venta real", "venta proyectada", "importe", "total vtas", "unidades",
-    "unidades vendidas", "comandas", "comandas reales", "tot. comandas", "pedidos",
-    "gasto", "concepto", "detalle", "descripcion", "monto", "valor",
-    "tipo gasto", "grupo de gasto", "categoria",
-  ];
-  let headerRow = 0;
-  let bestKnown = -1;
-  let bestFilled = -1;
-  matrix.slice(0, 30).forEach((row, index) => {
-    const knownScore = row.filter((cell) =>
-      known.includes(normalizeText(String(cell))),
-    ).length;
-    const filledScore = row.filter((cell) => String(cell).trim()).length;
-    if (
-      knownScore > bestKnown ||
-      (knownScore === bestKnown && filledScore > bestFilled)
-    ) {
-      bestKnown = knownScore;
-      bestFilled = filledScore;
-      headerRow = index;
+  if (!isHtmlReport && workbook.SheetNames.length > 1) {
+    let bestSheetScore = scoreSheetMatrix(matrix);
+    for (const sheetName of workbook.SheetNames.slice(1)) {
+      const candidateSheet = workbook.Sheets[sheetName];
+      const candidateMatrix = XLSX.utils.sheet_to_json<unknown[]>(candidateSheet, { header: 1, defval: "" });
+      const candidateScore = scoreSheetMatrix(candidateMatrix);
+      if (
+        candidateScore.bestKnown > bestSheetScore.bestKnown ||
+        (candidateScore.bestKnown === bestSheetScore.bestKnown &&
+          candidateScore.bestFilled > bestSheetScore.bestFilled &&
+          matrix.length <= 1)
+      ) {
+        sheet = candidateSheet;
+        matrix = candidateMatrix;
+        bestSheetScore = candidateScore;
+      }
     }
-  });
+  }
+  const { headerRow } = scoreSheetMatrix(matrix);
   const records = isHtmlReport
     ? matrix.slice(headerRow + 1).map((row) =>
         Object.fromEntries((matrix[headerRow] || []).map((key, index) => [String(key), row[index] ?? ""])),
@@ -3873,6 +3926,49 @@ const fileToDataUrl = (file: File) =>
     reader.readAsDataURL(file);
   });
 
+function openPdfDataUrl(dataUrl: string, fileName = "documento.pdf") {
+  if (!dataUrl) return;
+  if (
+    dataUrl.startsWith("http://") ||
+    dataUrl.startsWith("https://") ||
+    dataUrl.startsWith("blob:")
+  ) {
+    window.open(dataUrl, "_blank", "noopener,noreferrer");
+    return;
+  }
+  if (!dataUrl.startsWith("data:")) {
+    window.open(dataUrl, "_blank", "noopener,noreferrer");
+    return;
+  }
+  const commaIndex = dataUrl.indexOf(",");
+  if (commaIndex < 0) return;
+  const header = dataUrl.slice(5, commaIndex);
+  const payload = dataUrl.slice(commaIndex + 1);
+  const mimeType = header.split(";")[0] || "application/pdf";
+  let blob: Blob;
+  if (header.includes(";base64")) {
+    const binary = atob(payload);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i += 1) {
+      bytes[i] = binary.charCodeAt(i);
+    }
+    blob = new Blob([bytes], { type: mimeType });
+  } else {
+    blob = new Blob([decodeURIComponent(payload)], { type: mimeType });
+  }
+  const blobUrl = URL.createObjectURL(blob);
+  const opened = window.open(blobUrl, "_blank", "noopener,noreferrer");
+  if (!opened) {
+    const link = document.createElement("a");
+    link.href = blobUrl;
+    link.download = fileName;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+  }
+  window.setTimeout(() => URL.revokeObjectURL(blobUrl), 60_000);
+}
+
 async function extractAuditInsights(file: File) {
   const pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs");
   pdfjs.GlobalWorkerOptions.workerSrc = new URL(
@@ -3916,15 +4012,57 @@ function ClientSection({ data, setData, onSave, saving }: { data: ClientData; se
 }
 
 function PeopleSection({ data, setData, month, week, store, onSave, saving }: { data: PeopleData; setData: (d: PeopleData) => void; month: string; week: string; store: StoreKey; onSave: () => void; saving: boolean }) {
+  const [importing, setImporting] = useState(false);
+  const [importError, setImportError] = useState("");
+  const pickFlexible = (record: Record<string, unknown>, exactNames: string[], partialTerms: string[]) => {
+    const exact = recordValue(record, exactNames);
+    if (exact !== undefined && String(exact).trim()) return String(exact).trim();
+    const entries = Object.entries(record);
+    for (const term of partialTerms) {
+      const normalizedTerm = normalizeText(term);
+      const match = entries.find(([key, val]) => normalizeText(key).includes(normalizedTerm) && String(val ?? "").trim());
+      if (match) return String(match[1]).trim();
+    }
+    return "";
+  };
   const upload = async (file: File) => {
-    const { records } = await readReport(file);
-    const rows = records.map((r) => ({
-      id: crypto.randomUUID(),
-      name: String(recordValue(r, ["nombre", "nombre y apellido", "empleado", "colaborador"]) || "").trim(),
-      role: String(recordValue(r, ["puesto", "cargo", "rol", "posicion"]) || "Staff").trim(),
-      status: String(recordValue(r, ["estado", "situacion"]) || "Activo").trim(),
-    })).filter((r) => r.name);
-    setData({ ...data, rows, fileName: file.name });
+    setImporting(true);
+    setImportError("");
+    try {
+      const { records } = await readReport(file);
+      const rows = records.map((r) => {
+        const fullName = pickFlexible(
+          r,
+          ["nombre y apellido", "apellido y nombre", "nombre completo", "nombre", "empleado", "colaborador", "personal", "staff", "agente"],
+          ["nombre", "apellido", "empleado", "colaborador", "personal"],
+        );
+        const firstName = String(recordValue(r, ["nombre", "nombres"]) || "").trim();
+        const lastName = String(recordValue(r, ["apellido", "apellidos"]) || "").trim();
+        const combinedName =
+          lastName && firstName && normalizeText(fullName) !== normalizeText(`${lastName} ${firstName}`)
+            ? `${lastName} ${firstName}`
+            : fullName;
+        return {
+          id: crypto.randomUUID(),
+          name: combinedName.trim(),
+          role: pickFlexible(r, ["puesto", "cargo", "rol", "posicion", "funcion", "categoria", "sector", "area"], ["puesto", "cargo", "rol", "posicion", "funcion"]) || "Staff",
+          status: pickFlexible(r, ["estado", "situacion", "condicion"], ["estado", "situacion", "condicion"]) || "Activo",
+        };
+      }).filter((r) => {
+        const n = normalizeText(r.name);
+        return Boolean(n) && !n.startsWith("total") && !n.startsWith("subtotal") && n !== "nombre" && n !== "nombre y apellido" && n !== "apellido y nombre";
+      });
+      if (!rows.length) {
+        const detectedHeaders = records[0] ? Object.keys(records[0]).filter(Boolean).join(", ") : "sin columnas detectadas";
+        setImportError(`No se encontraron colaboradores en "${file.name}". Columnas detectadas: ${detectedHeaders}.`);
+        return;
+      }
+      setData({ ...data, rows, fileName: file.name });
+    } catch (err) {
+      setImportError(err instanceof Error ? err.message : "No se pudo leer el archivo de inventario.");
+    } finally {
+      setImporting(false);
+    }
   };
   const copyPrevious = async () => {
     if (Number(week) <= 1) return;
@@ -3937,7 +4075,8 @@ function PeopleSection({ data, setData, month, week, store, onSave, saving }: { 
   return <>
     <section className="section-head"><p className="eyebrow">PERSONAS</p><h2>Inventario de personal</h2></section>
     <section className="panel people-panel">
-      <div className="people-actions"><UploadButton disabled={false} text="Subir Excel de inventario de personal" onFile={upload} />{Number(week) > 1 && <button className="copy-week" onClick={() => void copyPrevious()}>Copiar semana anterior</button>}</div>
+      <div className="people-actions"><UploadButton disabled={importing} text={importing ? "Procesando…" : "Subir Excel de inventario de personal"} onFile={upload} />{Number(week) > 1 && <button className="copy-week" onClick={() => void copyPrevious()}>Copiar semana anterior</button>}</div>
+      {importError && <p className="loaded-file" style={{ color: "#b91c1c", fontWeight: 600 }}>{importError}</p>}
       {data.fileName && <p className="loaded-file">Último archivo: {data.fileName}</p>}
       <div className="entry-stats"><div><span>Dotación total</span><strong>{num(active.length)}</strong></div><div><span>Staff</span><strong>{num(staff.length)}</strong></div><div><span>Staff + estructura gerencial</span><strong>{num(active.length)}</strong></div><div><span>Vacantes a cubrir</span><input className="mini-input" type="number" value={data.vacancies || ""} onChange={(e) => setData({ ...data, vacancies: Number(e.target.value) })} /></div></div>
       <DetailRows headers={["Nombre", "Puesto", "Estado"]} empty="Todavía no hay inventario cargado.">{data.rows.map((r) => <tr key={r.id}><td>{r.name}</td><td>{r.role}</td><td>{r.status}</td></tr>)}</DetailRows>
@@ -3950,7 +4089,7 @@ function MaintenanceSection({ data, setData, onSave, saving, week }: { data: Mai
   const upload = async (file: File) => setData({ fileName: file.name, fileData: await fileToDataUrl(file) });
   return <>
     <section className="section-head"><p className="eyebrow">MANTENIMIENTO</p><h2>Trabajos realizados · Semana {week}</h2></section>
-    <section className="panel simple-section"><p>Subí el reporte en PDF con los trabajos realizados durante la semana.</p><label className="upload-report"><Upload size={16}/>Subir reporte PDF<input type="file" accept="application/pdf,.pdf" onChange={(e) => { const f=e.target.files?.[0]; if(f) void upload(f); }} /></label>{data.fileName && <div className="audit-file"><FileSpreadsheet size={24}/><div><strong>{data.fileName}</strong>{data.fileData && <a href={data.fileData} target="_blank" rel="noreferrer">Abrir PDF</a>}</div></div>}<SaveButton onClick={onSave} saving={saving}/></section>
+    <section className="panel simple-section"><p>Subí el reporte en PDF con los trabajos realizados durante la semana.</p><label className="upload-report"><Upload size={16}/>Subir reporte PDF<input type="file" accept="application/pdf,.pdf" onChange={(e) => { const f=e.target.files?.[0]; if(f) void upload(f); e.currentTarget.value = ""; }} /></label>{data.fileName && <div className="audit-file"><FileSpreadsheet size={24}/><div><strong>{data.fileName}</strong>{data.fileData && <a href="#abrir-pdf" onClick={(e) => { e.preventDefault(); openPdfDataUrl(data.fileData!, data.fileName || "mantenimiento.pdf"); }}>Abrir PDF</a>}</div></div>}<SaveButton onClick={onSave} saving={saving}/></section>
   </>;
 }
 
@@ -4049,7 +4188,17 @@ function OperationSection({
               <span>
                 {data.auditScore ? `${data.auditScore.toFixed(1)}% · ${data.auditScore >= 85 ? "Aprobado" : "Desaprobado"}` : "PDF cargado · nota pendiente"}
               </span>
-              {data.auditFileData && <a href={data.auditFileData} target="_blank" rel="noreferrer">Abrir PDF</a>}
+                            {data.auditFileData && (
+                <a
+                  href="#abrir-pdf"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    openPdfDataUrl(data.auditFileData!, data.auditFileName || "auditoria.pdf");
+                  }}
+                >
+                  Abrir PDF
+                </a>
+              )}
             </div>
           </div>
         ) : (
@@ -4082,7 +4231,17 @@ function OperationSection({
               <div key={`${audit.week}-${audit.auditDate}-${audit.auditFileName}`}>
                 <span>Semana {audit.week} · {audit.auditDate ? displayDate(audit.auditDate) : "Sin fecha"}</span>
                 <strong>{audit.auditScore > 0 ? `${audit.auditScore.toFixed(1)}%` : "Nota pendiente"}</strong>
-                {audit.auditFileData && <a href={audit.auditFileData} target="_blank" rel="noreferrer">Abrir PDF</a>}
+                        {audit.auditFileData && (
+          <a
+            href="#abrir-pdf"
+            onClick={(e) => {
+              e.preventDefault();
+              openPdfDataUrl(audit.auditFileData!, audit.auditFileName || "auditoria.pdf");
+            }}
+          >
+            Abrir PDF
+          </a>
+        )}
               </div>
             ))}
           </div>

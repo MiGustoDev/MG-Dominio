@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { ChevronDown, ClipboardCheck, Loader2, Save, Upload } from "lucide-react";
 import { signInWithEmail } from "@/lib/supabase-client";
 import { BASE_PATH, money, num } from "@/lib/dashboard-helpers";
@@ -227,7 +227,7 @@ export function CostCard({
         <Field
           key={String(k)}
           label={l}
-          value={data[k] as any}
+          value={data[k] as string | number}
           set={(v) => set(k, v)}
           money={String(k).toLowerCase().includes("amount") || k === "expenses"}
         />
@@ -328,10 +328,6 @@ export function Field({
     : String(value ?? "");
   const [focused, setFocused] = useState(false);
   const [draft, setDraft] = useState(displayValue);
-
-  useEffect(() => {
-    if (!focused) setDraft(displayValue);
-  }, [displayValue, focused]);
 
   return (
     <label className="field">

@@ -1,32 +1,28 @@
 "use client";
 
-import { useState } from "react";
 import { Upload } from "lucide-react";
 import {
   money,
   normalizeText,
-  num,
   readReport,
   recordValue,
   reportNumber,
 } from "@/lib/dashboard-helpers";
 import type {
-  Channel,
   DeliveryChannelKey,
   DeliveryData,
 } from "@/types/dashboard";
-import { Field, Metric, SaveButton, Title, UploadButton } from "./SharedControls";
+import { Field, SaveButton, Title } from "./SharedControls";
 
 export function DeliverySection({
   data,
   setData,
-  storeSales,
   onSave,
   saving,
 }: {
   data: DeliveryData;
   setData: (d: DeliveryData) => void;
-  storeSales: number;
+  storeSales?: number;
   onSave: () => void;
   saving: boolean;
 }) {

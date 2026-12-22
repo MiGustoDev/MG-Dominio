@@ -3,8 +3,6 @@
 import { useEffect, useState } from "react";
 import {
   AlertTriangle,
-  ChevronDown,
-  Download,
   FileSpreadsheet,
   Loader2,
   Pencil,
@@ -49,11 +47,9 @@ import type {
   WasteEntry,
 } from "@/types/dashboard";
 import {
-  CostCard,
   DetailIntro,
   DetailRows,
   EntryStats,
-  Field,
   SaveButton,
   Title,
   UploadButton,
@@ -1008,23 +1004,6 @@ export function ConsumptionDetail({
   const [importMessage, setImportMessage] = useState("");
   const [importing, setImporting] = useState(false);
   const entries = data.internalEntries || [];
-  const find = (record: Record<string, unknown>, names: string[]) =>
-    Object.entries(record).find(([key]) =>
-      names.includes(normalizeText(key)),
-    )?.[1];
-  const parseDate = (value: unknown, XLSX: any) => {
-    if (typeof value === "number") {
-      const d = XLSX.SSF.parse_date_code(value);
-      return d
-        ? `${d.y}-${String(d.m).padStart(2, "0")}-${String(d.d).padStart(2, "0")}`
-        : "";
-    }
-    if (typeof value !== "string") return "";
-    const raw = value.trim();
-    if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) return raw;
-    const m = raw.match(/(\d{1,2})[\/-](\d{1,2})[\/-](\d{4})/);
-    return m ? `${m[3]}-${m[2].padStart(2, "0")}-${m[1].padStart(2, "0")}` : "";
-  };
   const getPrices = async () => {
     return loadPrices();
   };
@@ -1362,7 +1341,17 @@ export function PriceManager() {
     }
   };
   useEffect(() => {
-    void load();
+    let active = true;
+    void fetchProductPrices()
+      .then((json) => {
+        if (active) setPrices((json.prices || []) as ProductPrice[]);
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
   }, []);
   const add = async () => {
     if (!name.trim()) return;

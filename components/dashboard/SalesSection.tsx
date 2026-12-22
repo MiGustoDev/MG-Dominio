@@ -3,27 +3,16 @@
 import { useState } from "react";
 import { Download, FileSpreadsheet, Upload } from "lucide-react";
 import {
-  Bar,
-  BarChart,
-  CartesianGrid,
-  ResponsiveContainer,
-  Tooltip,
-  XAxis,
-  YAxis,
-} from "recharts";
-import {
   dailyUnitsFromMatrix,
   dayNames,
   money,
   normalizeText,
   num,
   readReport,
-  recordValue,
-  reportDateValue,
   reportNumber,
 } from "@/lib/dashboard-helpers";
-import type { DailyRow, ProjectionDay } from "@/types/dashboard";
-import { Input, Kpi, SaveButton, Title, UploadButton } from "./SharedControls";
+import type { DailyRow, ProjectionDay, SalesTotals, XlsxDateLib } from "@/types/dashboard";
+import { Input, SaveButton, Title } from "./SharedControls";
 
 export function SalesSection({
   rows,
@@ -36,7 +25,7 @@ export function SalesSection({
 }: {
   rows: DailyRow[];
   setRows: (v: DailyRow[]) => void;
-  totals: any;
+  totals: SalesTotals;
   ticket: number;
   onSave: () => void;
   onProjectionImport: (history: ProjectionDay[]) => Promise<void>;
@@ -77,7 +66,7 @@ export function SalesSection({
     );
     return entry?.[1];
   };
-  const excelDate = (value: unknown, XLSX: any) => {
+  const excelDate = (value: unknown, XLSX: XlsxDateLib) => {
     if (typeof value === "number") {
       const d = XLSX.SSF.parse_date_code(value);
       return d

@@ -12,6 +12,7 @@ import {
   openPdfResource,
   readReport,
   recordValue,
+  safeJsonParse,
 } from "@/lib/dashboard-helpers";
 import type {
   ClientData,
@@ -94,7 +95,7 @@ export function PeopleSection({ data, setData, month, week, store, onSave, savin
     if (Number(week) <= 1) return;
     const json = await fetchDashboardRecords({ store, month, week: String(Number(week) - 1) });
     const previous = json.records.find((r) => r.section === "personas");
-    if (previous) setData({ ...blankPeople(), ...(JSON.parse(previous.data) as PeopleData) });
+    if (previous) setData({ ...blankPeople(), ...safeJsonParse<Partial<PeopleData>>(previous.data, {}) });
   };
   const active = data.rows.filter((r) => normalizeText(r.status) !== "baja");
   const staff = active.filter((r) => normalizeText(r.role).includes("staff"));
@@ -157,7 +158,7 @@ export function OperationSection({
   const [uploadError, setUploadError] = useState("");
   const monthAudits = monthlyRecords
     .filter((record) => record.section === "operacion")
-    .map((record) => ({ week: record.week, ...(JSON.parse(record.data) as OperationData) }))
+    .map((record) => ({ week: record.week, ...safeJsonParse<Partial<OperationData>>(record.data, {}) } as OperationData & { week: string }))
     .filter((audit) => audit.auditFileName || audit.auditDate)
     .sort((a, b) => Number(a.week) - Number(b.week));
   const upload = async (file: File) => {

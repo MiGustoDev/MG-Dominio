@@ -27,7 +27,17 @@ import type {
   SavedRecord,
   Section,
   StoreKey,
+  XlsxDateLib,
 } from "@/types/dashboard";
+
+export function safeJsonParse<T>(raw: string | null | undefined, fallback: T): T {
+  if (!raw) return fallback;
+  try {
+    return JSON.parse(raw) as T;
+  } catch {
+    return fallback;
+  }
+}
 
 export const BASE_PATH = process.env.NEXT_PUBLIC_BASE_PATH ?? "/operaciones/tiendaspropias";
 
@@ -246,7 +256,7 @@ export const monthlySalesRows = (
   records
     .filter((record) => record.section === "ventas")
     .forEach((record) => {
-      const rows = JSON.parse(record.data) as DailyRow[];
+      const rows = safeJsonParse<DailyRow[]>(record.data, []);
       rows.forEach((row) => {
         if (!row.date?.startsWith(`${month}-`)) return;
         const previous = byDate.get(row.date);
@@ -467,7 +477,7 @@ export const dailyUnitsFromMatrix = (matrix: unknown[][]) => {
       : [],
   };
 };
-export const reportDateValue = (value: unknown, XLSX: any) => {
+export const reportDateValue = (value: unknown, XLSX: XlsxDateLib) => {
   if (typeof value === "number") {
     const d = XLSX.SSF.parse_date_code(value);
     return d
@@ -589,7 +599,6 @@ export function calculateCost(
     (p.calculationType === "yield" && measure === "unidades")
   )
     return { unitCost: unit, amount: 0, pending: true };
-  const factor = measure === "kilos" ? 1000 : quantity;
   return {
     unitCost: unit,
     amount: unit * (measure === "kilos" ? quantity * 1000 : quantity),

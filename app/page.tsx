@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import type { Session } from "@supabase/supabase-js";
 import { Loader2, LogOut } from "lucide-react";
 import {
@@ -22,13 +22,13 @@ import {
   blankSales,
   cleanSyntheticUnitProjection,
   currentDashboardMonth,
-  monthlySalesRows,
   nav,
   normalizeDelivery,
   normalizeSales,
   resolveUserAccess,
   returnGroup,
   returnStatus,
+  safeJsonParse,
   stores,
 } from "@/lib/dashboard-helpers";
 import type {
@@ -42,6 +42,7 @@ import type {
   PeopleData,
   ProjectionDay,
   ReturnEntry,
+  SavedRecord,
   Section,
   StoreFilter,
   StoreKey,
@@ -73,7 +74,7 @@ export default function Dashboard() {
   const [people, setPeople] = useState<PeopleData>(blankPeople);
   const [maintenance, setMaintenance] = useState<MaintenanceData>(blankMaintenance);
   const [projectionHistory, setProjectionHistory] = useState<ProjectionDay[]>([]);
-  const [monthly, setMonthly] = useState<any[]>([]);
+  const [monthly, setMonthly] = useState<SavedRecord[]>([]);
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState("");
@@ -85,6 +86,10 @@ export default function Dashboard() {
     () => resolveUserAccess(session?.user?.email, session?.user?.user_metadata),
     [session],
   );
+  const effectiveStore: StoreFilter =
+    userAccess.role === "supervisor" && userAccess.assignedStore
+      ? userAccess.assignedStore
+      : store;
 
   useEffect(() => {
     let active = true;
@@ -104,24 +109,16 @@ export default function Dashboard() {
     };
   }, []);
 
-  useEffect(() => {
-    if (!session) return;
-    if (userAccess.role === "supervisor" && userAccess.assignedStore && store !== userAccess.assignedStore) {
-      setStore(userAccess.assignedStore);
-      return;
-    }
-    void loadData();
-  }, [session, userAccess.role, userAccess.assignedStore, store, month, week]);
-  async function loadData() {
+  const loadData = useCallback(async () => {
     setLoading(true);
     try {
-      if (store === "all") {
+      if (effectiveStore === "all") {
         const payloads = await Promise.all(
           (Object.keys(stores) as StoreKey[]).map((key) =>
             fetchDashboardRecords({ store: key, month }),
           ),
         );
-        setMonthly(payloads.flatMap((payload) => payload.records || []));
+        setMonthly(payloads.flatMap((payload) => (payload.records || []) as SavedRecord[]));
         setSales(blankSales(month, week));
         setCosts(blankCosts());
         setDelivery(blankDelivery());
@@ -135,8 +132,8 @@ export default function Dashboard() {
         return;
       }
       const [weekJson, monthJson] = await Promise.all([
-        fetchDashboardRecords({ store, month, week }),
-        fetchDashboardRecords({ store, month }),
+        fetchDashboardRecords({ store: effectiveStore, month, week }),
+        fetchDashboardRecords({ store: effectiveStore, month }),
       ]);
       let nextSales = blankSales(month, week);
       setCosts(blankCosts());
@@ -147,23 +144,25 @@ export default function Dashboard() {
       setMaintenance(blankMaintenance());
       const nextSectionUpdatedAt: Record<string, string> = {};
       for (const r of weekJson.records || []) {
-        const data = JSON.parse(r.data);
+        const data = safeJsonParse<Record<string, unknown>>(r.data, {});
         if (r.section === "ventas") nextSales = normalizeSales(data, month, week);
         if (r.section === "rentabilidad") {
           const dates = blankSales(month, week).map((day) => day.date);
           const weekStart = dates[0];
           const weekEnd = dates.at(-1) || weekStart;
-          const expenseEntries = (data.expenseEntries || []).filter(
+          const rawExpenseEntries = Array.isArray(data.expenseEntries) ? (data.expenseEntries as ExpenseEntry[]) : [];
+          const expenseEntries = rawExpenseEntries.filter(
             (entry: ExpenseEntry) => entry.date >= weekStart && entry.date <= weekEnd,
           );
+          const rawReturns = Array.isArray(data.returnEntries) ? (data.returnEntries as Partial<ReturnEntry>[]) : [];
           setCosts({
             ...blankCosts(),
-            ...data,
+            ...(data as Partial<CostData>),
             expenses: Math.max(0, expenseEntries.reduce((sum: number, entry: ExpenseEntry) => sum + (Number(entry.amount) || 0), 0)),
-            internalEntries: data.internalEntries || [],
-            wasteEntries: data.wasteEntries || [],
+            internalEntries: Array.isArray(data.internalEntries) ? (data.internalEntries as CostData["internalEntries"]) : [],
+            wasteEntries: Array.isArray(data.wasteEntries) ? (data.wasteEntries as CostData["wasteEntries"]) : [],
             expenseEntries,
-            returnEntries: (data.returnEntries || []).map((entry: Partial<ReturnEntry>) => ({
+            returnEntries: rawReturns.map((entry: Partial<ReturnEntry>) => ({
               ...entry,
               id: entry.id || crypto.randomUUID(),
               date: entry.date || "",
@@ -175,21 +174,21 @@ export default function Dashboard() {
               group: entry.group || returnGroup(entry.product || "", entry.concept || ""),
               amount: Number(entry.amount) || 0,
             })),
-            seizureEntries: data.seizureEntries || [],
+            seizureEntries: Array.isArray(data.seizureEntries) ? (data.seizureEntries as CostData["seizureEntries"]) : [],
           });
         }
         if (r.section === "delivery")
-          setDelivery(normalizeDelivery(data));
+          setDelivery(normalizeDelivery(data as Partial<DeliveryData>));
         if (r.section === "operacion")
           setOperation({
             ...blankOperation(),
-            ...data,
-            auditFindings: data.auditFindings || [],
-            auditActions: data.auditActions || [],
+            ...(data as Partial<OperationData>),
+            auditFindings: Array.isArray(data.auditFindings) ? (data.auditFindings as string[]) : [],
+            auditActions: Array.isArray(data.auditActions) ? (data.auditActions as string[]) : [],
           });
-        if (r.section === "cliente") setClient({ ...blankClient(), ...data });
-        if (r.section === "personas") setPeople({ ...blankPeople(), ...data, rows: data.rows || [] });
-        if (r.section === "mantenimiento") setMaintenance({ ...blankMaintenance(), ...data });
+        if (r.section === "cliente") setClient({ ...blankClient(), ...(data as Partial<ClientData>) });
+        if (r.section === "personas") setPeople({ ...blankPeople(), ...(data as Partial<PeopleData>), rows: Array.isArray(data.rows) ? (data.rows as PeopleData["rows"]) : [] });
+        if (r.section === "mantenimiento") setMaintenance({ ...blankMaintenance(), ...(data as Partial<MaintenanceData>) });
         setUpdatedAt(r.updatedAt);
         if (r.updatedAt) nextSectionUpdatedAt[r.section] = r.updatedAt;
       }
@@ -198,17 +197,28 @@ export default function Dashboard() {
         (r) => r.section === "proyeccion",
       );
       const history = cleanSyntheticUnitProjection(projectionRecord
-        ? (JSON.parse(projectionRecord.data) as ProjectionDay[])
+        ? safeJsonParse<ProjectionDay[]>(projectionRecord.data, [])
         : []);
       setProjectionHistory(history);
       setSales(applyProjection(nextSales, history));
-      setMonthly(monthJson.records || []);
+      setMonthly((monthJson.records || []) as SavedRecord[]);
     } finally {
       setLoading(false);
     }
-  }
+  }, [effectiveStore, month, week]);
+
+  useEffect(() => {
+    if (!session) return;
+    let active = true;
+    void Promise.resolve().then(() => {
+      if (active) return loadData();
+    });
+    return () => {
+      active = false;
+    };
+  }, [session, loadData]);
   async function saveProjection(history: ProjectionDay[]) {
-    if (store === "all") return;
+    if (effectiveStore === "all") return;
     const byDate = new Map(projectionHistory.map((item) => [item.date, item]));
     history.forEach((item) =>
       byDate.set(item.date, { ...byDate.get(item.date), ...item }),
@@ -219,7 +229,7 @@ export default function Dashboard() {
     setProjectionHistory(merged);
     setSales(applyProjection(sales, merged));
     await saveDashboardRecord({
-      store,
+      store: effectiveStore,
       month,
       week: "0",
       section: "proyeccion",
@@ -230,12 +240,12 @@ export default function Dashboard() {
     sectionName: "ventas" | "rentabilidad" | "delivery" | "operacion" | "cliente" | "personas" | "mantenimiento",
     data: unknown,
   ) {
-    if (store === "all") return;
+    if (effectiveStore === "all") return;
     setSaving(true);
     setSaveError("");
     try {
       const json = await saveDashboardRecord({
-        store,
+        store: effectiveStore,
         month,
         week,
         section: sectionName,
@@ -257,13 +267,13 @@ export default function Dashboard() {
     }
   }
   async function saveCostsAndDelivery() {
-    if (store === "all") return;
+    if (effectiveStore === "all") return;
     setSaving(true);
     setSaveError("");
     try {
       const [costsRes, deliveryRes] = await Promise.all([
         saveDashboardRecord({
-          store,
+          store: effectiveStore,
           month,
           week,
           section: "rentabilidad",
@@ -271,7 +281,7 @@ export default function Dashboard() {
           expectedUpdatedAt: sectionUpdatedAt.rentabilidad,
         }),
         saveDashboardRecord({
-          store,
+          store: effectiveStore,
           month,
           week,
           section: "delivery",
@@ -315,17 +325,6 @@ export default function Dashboard() {
       ),
     [sales],
   );
-  const monthlyTotals = useMemo(
-    () => monthlySalesRows(monthly, month).reduce(
-      (a, d) => ({
-        sales: a.sales + (Number(d.actualSales) || 0),
-        units: a.units + (Number(d.units) || 0),
-        orders: a.orders + (Number(d.orders) || 0),
-      }),
-      { sales: 0, units: 0, orders: 0 },
-    ),
-    [monthly, month],
-  );
   const totalStoreSales = totals.actualSales;
   const ticket = totals.orders ? totals.actualSales / totals.orders : 0;
 
@@ -358,8 +357,8 @@ export default function Dashboard() {
             <button
               key={key}
               className={section === key ? "active" : ""}
-              onClick={() => setSection(store === "all" ? "resumen" : key)}
-              disabled={store === "all" && key !== "resumen"}
+              onClick={() => setSection(effectiveStore === "all" ? "resumen" : key)}
+              disabled={effectiveStore === "all" && key !== "resumen"}
             >
               <Icon size={18} />
               <span>{label}</span>
@@ -399,22 +398,22 @@ export default function Dashboard() {
           <div>
             <p className="eyebrow">TABLERO DE GESTIÓN</p>
             <h1>
-              {store === "all"
+              {effectiveStore === "all"
                 ? "Consolidado · 3 tiendas"
                 : section === "resumen"
-                  ? `Resumen · ${stores[store].name}`
-                  : stores[store].name}
+                  ? `Resumen · ${stores[effectiveStore].name}`
+                  : stores[effectiveStore].name}
             </h1>
             <p>
-              {store === "all"
+              {effectiveStore === "all"
                 ? "Villa Crespo · Vicente López · Cañitas"
-                : `Supervisión · ${stores[store].supervisor}`}
+                : `Supervisión · ${stores[effectiveStore].supervisor}`}
             </p>
           </div>
           <div className="controls">
             <Select
               label="Tienda"
-              value={store}
+              value={effectiveStore}
               set={(v) => {
                 if (userAccess.role === "supervisor" && userAccess.assignedStore) return;
                 setStore(v as StoreFilter);
@@ -438,7 +437,7 @@ export default function Dashboard() {
                 onChange={(e) => setMonth(e.target.value)}
               />
             </label>
-            {store !== "all" && section !== "resumen" && (
+            {effectiveStore !== "all" && section !== "resumen" && (
               <Select
                 label="Semana"
                 value={week}
@@ -475,10 +474,10 @@ export default function Dashboard() {
                 : "Sin cargas"}
             </span>
           </div>
-          {section === "resumen" && store === "all" && (
+          {section === "resumen" && effectiveStore === "all" && (
             <ConsolidatedOverview records={monthly} month={month} />
           )}
-          {section === "resumen" && store !== "all" && (
+          {section === "resumen" && effectiveStore !== "all" && (
             <Overview
               totals={totals}
               monthlyRecords={monthly}
@@ -491,7 +490,7 @@ export default function Dashboard() {
               onOpen={setSection}
             />
           )}
-          {store !== "all" && section === "ventas" && (
+          {effectiveStore !== "all" && section === "ventas" && (
             <SalesSection
               rows={sales}
               setRows={setSales}
@@ -502,7 +501,7 @@ export default function Dashboard() {
               saving={saving}
             />
           )}
-          {store !== "all" && section === "rentabilidad" && (
+          {effectiveStore !== "all" && section === "rentabilidad" && (
             <CostsSection
               data={costs}
               setData={setCosts}
@@ -515,7 +514,7 @@ export default function Dashboard() {
               canManagePrices={userAccess.canManagePrices}
             />
           )}
-          {store !== "all" && section === "delivery" && (
+          {effectiveStore !== "all" && section === "delivery" && (
             <DeliverySection
               data={delivery}
               setData={setDelivery}
@@ -524,31 +523,31 @@ export default function Dashboard() {
               saving={saving}
             />
           )}
-          {store !== "all" && section === "cliente" && (
+          {effectiveStore !== "all" && section === "cliente" && (
             <ClientSection data={client} setData={setClient} onSave={() => save("cliente", client)} saving={saving} />
           )}
-          {store !== "all" && section === "personas" && (
-            <PeopleSection data={people} setData={setPeople} month={month} week={week} store={store} onSave={() => save("personas", people)} saving={saving} />
+          {effectiveStore !== "all" && section === "personas" && (
+            <PeopleSection data={people} setData={setPeople} month={month} week={week} store={effectiveStore} onSave={() => save("personas", people)} saving={saving} />
           )}
-          {store !== "all" && section === "operacion" && (
+          {effectiveStore !== "all" && section === "operacion" && (
             <OperationSection
               data={operation}
               setData={setOperation}
               monthlyRecords={monthly}
-              store={store}
+              store={effectiveStore}
               month={month}
               week={week}
               onSave={() => save("operacion", operation)}
               saving={saving}
             />
           )}
-          {store !== "all" && section === "mantenimiento" && (
+          {effectiveStore !== "all" && section === "mantenimiento" && (
             <MaintenanceSection
               data={maintenance}
               setData={setMaintenance}
               onSave={() => save("mantenimiento", maintenance)}
               saving={saving}
-              store={store}
+              store={effectiveStore}
               month={month}
               week={week}
             />

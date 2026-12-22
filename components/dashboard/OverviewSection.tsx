@@ -16,6 +16,7 @@ import {
   normalizeDelivery,
   num,
   openPdfResource,
+  safeJsonParse,
   stores,
 } from "@/lib/dashboard-helpers";
 import type {
@@ -24,6 +25,7 @@ import type {
   DeliveryData,
   OperationData,
   ProjectionDay,
+  SalesTotals,
   SavedRecord,
   Section,
   StoreKey,
@@ -41,7 +43,7 @@ export function ConsolidatedOverview({
     const storeRecords = records.filter((r) => r.store === key);
     const projectionRecord = storeRecords.find((r) => r.section === "proyeccion");
     const projectionHistory = cleanSyntheticUnitProjection(projectionRecord
-      ? (JSON.parse(projectionRecord.data) as ProjectionDay[])
+      ? safeJsonParse<ProjectionDay[]>(projectionRecord.data, [])
       : []);
     const totals = monthlySalesRows(storeRecords, month, projectionHistory).reduce(
       (acc, day) => {
@@ -60,11 +62,11 @@ export function ConsolidatedOverview({
     );
     const auditScores = records
       .filter((r) => r.store === key && r.section === "operacion")
-      .map((r) => Number((JSON.parse(r.data) as OperationData).auditScore) || 0)
+      .map((r) => Number(safeJsonParse<Partial<OperationData>>(r.data, {}).auditScore) || 0)
       .filter((score) => score > 0);
     const deliveryRows = records
       .filter((r) => r.store === key && r.section === "delivery" && isClosedWeekRecord(r))
-      .map((r) => normalizeDelivery(JSON.parse(r.data) as DeliveryData))
+      .map((r) => normalizeDelivery(safeJsonParse<Partial<DeliveryData>>(r.data, {})))
       .filter(isClosedDeliveryWeek);
     const audit = auditScores.length
       ? auditScores.reduce((a, b) => a + b, 0) / auditScores.length
@@ -305,17 +307,14 @@ export function RatingCard({ name, rating }: { name: string; rating: number }) {
 }
 
 export function AuditSummary({ audit }: { audit?: OperationData & { week: string } }) {
-  const [findings, setFindings] = useState<string[]>(
-    () => (audit?.auditFindings || []).filter(Boolean).slice(0, 5),
-  );
+  const stored = (audit?.auditFindings || []).filter(Boolean).slice(0, 5);
+  const [extracted, setExtracted] = useState<string[]>([]);
   const [analyzing, setAnalyzing] = useState(false);
   useEffect(() => {
-    const stored = (audit?.auditFindings || []).filter(Boolean).slice(0, 5);
-    setFindings(stored);
     if ((!audit?.auditFilePath && !audit?.auditFileData) || stored.length > 0) return;
     let active = true;
-    setAnalyzing(true);
     void (async () => {
+      if (active) setAnalyzing(true);
       try {
         const sourceUrl = audit.auditFilePath
           ? await getPdfSignedUrl(audit.auditFilePath)
@@ -326,7 +325,7 @@ export function AuditSummary({ audit }: { audit?: OperationData & { week: string
         const items = await extractAuditInsights(
           new File([blob], audit.auditFileName || "auditoria.pdf", { type: "application/pdf" }),
         );
-        if (active) setFindings(items);
+        if (active) setExtracted(items);
       } catch {
         // Ignora errores de extraccion automatica en PDFs escaneados
       } finally {
@@ -334,7 +333,9 @@ export function AuditSummary({ audit }: { audit?: OperationData & { week: string
       }
     })();
     return () => { active = false; };
-  }, [audit?.auditFilePath, audit?.auditFileData, audit?.auditFileName]);
+  }, [audit?.auditFilePath, audit?.auditFileData, audit?.auditFileName, stored.length]);
+
+  const findings = stored.length > 0 ? stored : extracted;
 
   if (!audit) return <div className="detail-empty">Todavía no hay una auditoría cargada en el mes.</div>;
   return (
@@ -402,15 +403,12 @@ export function ExternalKpiRow({
 }
 
 export function Overview({
-  totals,
   monthlyRecords,
   month,
   ticket,
-  operation,
-  week,
   onOpen,
 }: {
-  totals: any;
+  totals: SalesTotals;
   monthlyRecords: SavedRecord[];
   month: string;
   ticket: number;
@@ -424,7 +422,7 @@ export function Overview({
     (record) => record.section === "proyeccion",
   );
   const projectionHistory = cleanSyntheticUnitProjection(projectionRecord
-    ? (JSON.parse(projectionRecord.data) as ProjectionDay[])
+    ? safeJsonParse<ProjectionDay[]>(projectionRecord.data, [])
     : []);
   const cumulative = monthlySalesRows(monthlyRecords, month, projectionHistory)
     .reduce(
@@ -457,12 +455,12 @@ export function Overview({
     : 0;
   const monthlyDelivery = monthlyRecords
     .filter((record) => record.section === "delivery" && isClosedWeekRecord(record))
-    .map((record) => normalizeDelivery(JSON.parse(record.data) as DeliveryData))
+    .map((record) => normalizeDelivery(safeJsonParse<Partial<DeliveryData>>(record.data, {})))
     .filter(isClosedDeliveryWeek);
   const monthlyAudits = monthlyRecords
     .filter((record) => record.section === "operacion")
-    .map((record) => ({ week: record.week, ...(JSON.parse(record.data) as OperationData) }))
-    .filter((audit) => Number(audit.auditScore) > 0 || Boolean(audit.auditFileData) || Boolean(audit.auditDate))
+    .map((record) => ({ week: record.week, ...safeJsonParse<Partial<OperationData>>(record.data, {}) } as OperationData & { week: string }))
+    .filter((audit) => Number(audit.auditScore) > 0 || Boolean(audit.auditFileData) || Boolean(audit.auditFilePath) || Boolean(audit.auditDate))
     .sort((a, b) => Number(a.week) - Number(b.week));
   const latestAudit = [...monthlyAudits].reverse().find((audit) => audit.auditFilePath || audit.auditFileData || audit.auditDate) || monthlyAudits.at(-1);
   const scoredAudits = monthlyAudits.filter((audit) => Number(audit.auditScore) > 0);
@@ -475,7 +473,7 @@ export function Overview({
   };
   const googleRatings = monthlyRecords
     .filter((record) => record.section === "cliente" && isClosedWeekRecord(record))
-    .map((record) => Number((JSON.parse(record.data) as ClientData).googleRating) || 0);
+    .map((record) => Number(safeJsonParse<Partial<ClientData>>(record.data, {}).googleRating) || 0);
   const monthlyRatings = [
     ["PedidoYa", ratingAverage(monthlyDelivery.map((item) => Number(item.pedidosYa.rating) || 0))],
     ["Rappi", ratingAverage(monthlyDelivery.map((item) => Number(item.rappi.rating) || 0))],

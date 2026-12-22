@@ -158,4 +158,15 @@ export type ClientData = { googleRating: number; weeklyReviews: number };
 export type PersonRow = { id: string; name: string; role: string; status: string };
 export type PeopleData = { rows: PersonRow[]; vacancies: number; fileName: string };
 export type MaintenanceData = { fileName: string; filePath?: string; fileData?: string };
+export type SalesTotals = {
+  projectedSales: number;
+  actualSales: number;
+  projectedUnits: number;
+  units: number;
+  projectedOrders: number;
+  orders: number;
+};
+export type XlsxDateLib = {
+  SSF: { parse_date_code: (value: number) => { y: number; m: number; d: number } | null };
+};
 

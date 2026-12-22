@@ -6,6 +6,7 @@ const nextConfig: NextConfig = {
   output: "export",
   trailingSlash: true,
   basePath: BASE_PATH,
+  devIndicators: false,
   images: {
     unoptimized: true,
   },

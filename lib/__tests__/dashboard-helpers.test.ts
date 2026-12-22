@@ -9,6 +9,7 @@ import {
   readReport,
   reportDateValue,
   reportNumber,
+  resolveUserAccess,
 } from "@/lib/dashboard-helpers";
 import type { ProductPrice, SavedRecord } from "@/types/dashboard";
 
@@ -246,6 +247,39 @@ describe("readReport (multi-sheet HR Excel & HTML table)", () => {
       "Tipo Gasto": "Limpieza",
       Concepto: "Lavandina",
       Importe: "-4.500,00",
+    });
+  });
+});
+
+describe("resolveUserAccess (roles y tiendas)", () => {
+  it("grants full admin access to admin, Maria Salazar, and Lidya Tello", () => {
+    expect(resolveUserAccess("admin@migusto.com.ar")).toEqual({
+      role: "admin",
+      fullName: "Administrador",
+      roleLabel: "Administración",
+      assignedStore: null,
+      canManagePrices: true,
+    });
+    expect(resolveUserAccess("mariasalazar@migusto.com.ar").role).toBe("admin");
+    expect(resolveUserAccess("lidyatello@migusto.com.ar").canManagePrices).toBe(true);
+  });
+
+  it("restricts each supervisor to their assigned store and disables price editing", () => {
+    expect(resolveUserAccess("sashaalfini@migusto.com.ar")).toMatchObject({
+      role: "supervisor",
+      fullName: "Sasha Alfini",
+      assignedStore: "vc",
+      canManagePrices: false,
+    });
+    expect(resolveUserAccess("martinsastre@migusto.com.ar")).toMatchObject({
+      role: "supervisor",
+      assignedStore: "vl",
+      canManagePrices: false,
+    });
+    expect(resolveUserAccess("selenehernandez@migusto.com.ar")).toMatchObject({
+      role: "supervisor",
+      assignedStore: "canitas",
+      canManagePrices: false,
     });
   });
 });

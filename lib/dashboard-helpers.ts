@@ -36,6 +36,90 @@ export const stores: Record<StoreKey, { name: string; supervisor: string }> = {
   vl: { name: "Vicente López", supervisor: "Martín Sastre" },
   canitas: { name: "Cañitas", supervisor: "Selene Hernández" },
 };
+
+export type UserAccess = {
+  role: "admin" | "supervisor";
+  fullName: string;
+  roleLabel: string;
+  assignedStore: StoreKey | null;
+  canManagePrices: boolean;
+};
+
+const USER_DIRECTORY: Record<string, UserAccess> = {
+  "admin@migusto.com.ar": {
+    role: "admin",
+    fullName: "Administrador",
+    roleLabel: "Administración",
+    assignedStore: null,
+    canManagePrices: true,
+  },
+  "mariasalazar@migusto.com.ar": {
+    role: "admin",
+    fullName: "María Salazar",
+    roleLabel: "Dirección de Operaciones",
+    assignedStore: null,
+    canManagePrices: true,
+  },
+  "lidyatello@migusto.com.ar": {
+    role: "admin",
+    fullName: "Lidya Tello",
+    roleLabel: "Coordinación de Operaciones",
+    assignedStore: null,
+    canManagePrices: true,
+  },
+  "sashaalfini@migusto.com.ar": {
+    role: "supervisor",
+    fullName: "Sasha Alfini",
+    roleLabel: "Supervisión · Villa Crespo",
+    assignedStore: "vc",
+    canManagePrices: false,
+  },
+  "martinsastre@migusto.com.ar": {
+    role: "supervisor",
+    fullName: "Martín Sastre",
+    roleLabel: "Supervisión · Vicente López",
+    assignedStore: "vl",
+    canManagePrices: false,
+  },
+  "selenehernandez@migusto.com.ar": {
+    role: "supervisor",
+    fullName: "Selene Hernández",
+    roleLabel: "Supervisión · Cañitas",
+    assignedStore: "canitas",
+    canManagePrices: false,
+  },
+};
+
+export function resolveUserAccess(
+  email?: string | null,
+  metadata?: Record<string, unknown>,
+): UserAccess {
+  const normalized = String(email || "").trim().toLowerCase();
+  const known = USER_DIRECTORY[normalized];
+  if (known) {
+    return {
+      ...known,
+      fullName: String(metadata?.full_name || known.fullName),
+      roleLabel: String(metadata?.role_label || known.roleLabel),
+    };
+  }
+  const metaStore = metadata?.store;
+  const assignedStore: StoreKey | null =
+    metaStore === "vc" || metaStore === "vl" || metaStore === "canitas"
+      ? metaStore
+      : null;
+  const isAdmin = metadata?.role === "admin";
+  return {
+    role: isAdmin ? "admin" : "supervisor",
+    fullName: String(metadata?.full_name || normalized.split("@")[0] || "Usuario"),
+    roleLabel: String(
+      metadata?.role_label ||
+        (assignedStore ? `Supervisión · ${stores[assignedStore].name}` : "Sesión activa"),
+    ),
+    assignedStore: isAdmin ? null : assignedStore,
+    canManagePrices: isAdmin,
+  };
+}
 export const nav: [Section, string, typeof LayoutDashboard][] = [
   ["resumen", "Resumen", LayoutDashboard],
   ["ventas", "Ventas", BarChart3],

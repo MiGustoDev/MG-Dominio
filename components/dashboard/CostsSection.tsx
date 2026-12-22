@@ -68,6 +68,7 @@ export function CostsSection({
   salesRows,
   onSave,
   saving,
+  canManagePrices = true,
 }: {
   data: CostData;
   setData: (d: CostData) => void;
@@ -77,6 +78,7 @@ export function CostsSection({
   salesRows: DailyRow[];
   onSave: () => void;
   saving: boolean;
+  canManagePrices?: boolean;
 }) {
   const [view, setView] = useState<"weekly" | "prices">("weekly");
   const [detail, setDetail] = useState<CostDetailKey | null>(null);
@@ -100,18 +102,20 @@ export function CostsSection({
           >
             Carga semanal
           </button>
-          <button
-            className={view === "prices" ? "active" : ""}
-            onClick={() => {
-              setView("prices");
-              setDetail(null);
-            }}
-          >
-            Precios de productos
-          </button>
+          {canManagePrices && (
+            <button
+              className={view === "prices" ? "active" : ""}
+              onClick={() => {
+                setView("prices");
+                setDetail(null);
+              }}
+            >
+              Precios de productos
+            </button>
+          )}
         </div>
       </section>
-      {view === "prices" ? (
+      {view === "prices" && canManagePrices ? (
         <PriceManager />
       ) : detail ? (
         <div className="cost-detail-view">

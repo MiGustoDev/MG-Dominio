@@ -26,6 +26,7 @@ import {
   nav,
   normalizeDelivery,
   normalizeSales,
+  resolveUserAccess,
   returnGroup,
   returnStatus,
   stores,
@@ -80,6 +81,10 @@ export default function Dashboard() {
   const [sectionUpdatedAt, setSectionUpdatedAt] = useState<Record<string, string>>({});
   const [session, setSession] = useState<Session | null>(null);
   const [authReady, setAuthReady] = useState(false);
+  const userAccess = useMemo(
+    () => resolveUserAccess(session?.user?.email, session?.user?.user_metadata),
+    [session],
+  );
 
   useEffect(() => {
     let active = true;
@@ -101,8 +106,12 @@ export default function Dashboard() {
 
   useEffect(() => {
     if (!session) return;
+    if (userAccess.role === "supervisor" && userAccess.assignedStore && store !== userAccess.assignedStore) {
+      setStore(userAccess.assignedStore);
+      return;
+    }
     void loadData();
-  }, [session, store, month, week]);
+  }, [session, userAccess.role, userAccess.assignedStore, store, month, week]);
   async function loadData() {
     setLoading(true);
     try {
@@ -358,8 +367,8 @@ export default function Dashboard() {
           ))}
         </nav>
         <footer>
-          <small>Coordinación de Operaciones</small>
-          <strong>Lidya Tello</strong>
+          <small>{userAccess.roleLabel}</small>
+          <strong>{userAccess.fullName}</strong>
           <div style={{ marginTop: 10, paddingTop: 10, borderTop: "1px solid rgba(255,255,255,0.16)", display: "flex", flexDirection: "column", gap: 6 }}>
             <small style={{ opacity: 0.8, overflow: "hidden", textOverflow: "ellipsis" }}>{session.user.email}</small>
             <button
@@ -406,13 +415,20 @@ export default function Dashboard() {
             <Select
               label="Tienda"
               value={store}
-              set={(v) => setStore(v as StoreFilter)}
-              options={[
-                ["all", "Consolidado · 3 tiendas"],
-                ["vc", "Villa Crespo"],
-                ["vl", "Vicente López"],
-                ["canitas", "Cañitas"],
-              ]}
+              set={(v) => {
+                if (userAccess.role === "supervisor" && userAccess.assignedStore) return;
+                setStore(v as StoreFilter);
+              }}
+              options={
+                userAccess.role === "supervisor" && userAccess.assignedStore
+                  ? [[userAccess.assignedStore, stores[userAccess.assignedStore].name]]
+                  : [
+                      ["all", "Consolidado · 3 tiendas"],
+                      ["vc", "Villa Crespo"],
+                      ["vl", "Vicente López"],
+                      ["canitas", "Cañitas"],
+                    ]
+              }
             />
             <label className="select">
               <span>Mes</span>
@@ -496,6 +512,7 @@ export default function Dashboard() {
               salesRows={sales}
               onSave={() => void saveCostsAndDelivery()}
               saving={saving}
+              canManagePrices={userAccess.canManagePrices}
             />
           )}
           {store !== "all" && section === "delivery" && (

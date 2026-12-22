@@ -77,6 +77,7 @@ export default function Dashboard() {
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState("");
   const [updatedAt, setUpdatedAt] = useState<string>("");
+  const [sectionUpdatedAt, setSectionUpdatedAt] = useState<Record<string, string>>({});
   const [session, setSession] = useState<Session | null>(null);
   const [authReady, setAuthReady] = useState(false);
 
@@ -120,6 +121,7 @@ export default function Dashboard() {
         setPeople(blankPeople());
         setMaintenance(blankMaintenance());
         setUpdatedAt("");
+        setSectionUpdatedAt({});
         setSection("resumen");
         return;
       }
@@ -134,6 +136,7 @@ export default function Dashboard() {
       setClient(blankClient());
       setPeople(blankPeople());
       setMaintenance(blankMaintenance());
+      const nextSectionUpdatedAt: Record<string, string> = {};
       for (const r of weekJson.records || []) {
         const data = JSON.parse(r.data);
         if (r.section === "ventas") nextSales = normalizeSales(data, month, week);
@@ -179,7 +182,9 @@ export default function Dashboard() {
         if (r.section === "personas") setPeople({ ...blankPeople(), ...data, rows: data.rows || [] });
         if (r.section === "mantenimiento") setMaintenance({ ...blankMaintenance(), ...data });
         setUpdatedAt(r.updatedAt);
+        if (r.updatedAt) nextSectionUpdatedAt[r.section] = r.updatedAt;
       }
+      setSectionUpdatedAt(nextSectionUpdatedAt);
       const projectionRecord = (monthJson.records || []).find(
         (r) => r.section === "proyeccion",
       );
@@ -226,9 +231,14 @@ export default function Dashboard() {
         week,
         section: sectionName,
         data,
+        expectedUpdatedAt: sectionUpdatedAt[sectionName],
       });
       if (!json.ok) {
-        setSaveError("No se pudo guardar en la base de datos. Si adjuntaste un PDF muy pesado, probá con uno más liviano.");
+        setSaveError(
+          json.conflict
+            ? "Otro usuario actualizó esta sección recién. Cambiá de semana o recargá antes de guardar para no pisar sus cambios."
+            : "No se pudo guardar en la base de datos. Si adjuntaste un PDF muy pesado, probá con uno más liviano.",
+        );
         return;
       }
       setUpdatedAt(json.updatedAt);
@@ -243,11 +253,29 @@ export default function Dashboard() {
     setSaveError("");
     try {
       const [costsRes, deliveryRes] = await Promise.all([
-        saveDashboardRecord({ store, month, week, section: "rentabilidad", data: costs }),
-        saveDashboardRecord({ store, month, week, section: "delivery", data: delivery }),
+        saveDashboardRecord({
+          store,
+          month,
+          week,
+          section: "rentabilidad",
+          data: costs,
+          expectedUpdatedAt: sectionUpdatedAt.rentabilidad,
+        }),
+        saveDashboardRecord({
+          store,
+          month,
+          week,
+          section: "delivery",
+          data: delivery,
+          expectedUpdatedAt: sectionUpdatedAt.delivery,
+        }),
       ]);
       if (!costsRes.ok || !deliveryRes.ok) {
-        setSaveError("No se pudo guardar en la base de datos. Revisá tu conexión e intentá nuevamente.");
+        setSaveError(
+          costsRes.conflict || deliveryRes.conflict
+            ? "Otro usuario actualizó rentabilidad o delivery recién. Recargá antes de guardar para no pisar sus cambios."
+            : "No se pudo guardar en la base de datos. Revisá tu conexión e intentá nuevamente.",
+        );
         return;
       }
       await loadData();

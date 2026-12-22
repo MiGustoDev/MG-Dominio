@@ -147,9 +147,20 @@ export async function saveDashboardRecord(body: {
   week: string;
   section: string;
   data: unknown;
-}): Promise<{ ok: boolean; updatedAt: string }> {
-  const updatedAt = new Date().toISOString();
+  expectedUpdatedAt?: string;
+}): Promise<{ ok: boolean; updatedAt: string; conflict?: boolean }> {
   const id = [body.store, body.month, body.week, body.section].join("::");
+  if (body.expectedUpdatedAt) {
+    const { data: existing, error: checkError } = await sb()
+      .from("dashboard_records")
+      .select("updated_at")
+      .eq("id", id)
+      .maybeSingle();
+    if (!checkError && existing?.updated_at && existing.updated_at !== body.expectedUpdatedAt) {
+      return { ok: false, updatedAt: existing.updated_at, conflict: true };
+    }
+  }
+  const updatedAt = new Date().toISOString();
   const { error } = await sb().from("dashboard_records").upsert(
     {
       id,

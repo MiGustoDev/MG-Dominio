@@ -1,12 +1,19 @@
 "use client";
 
+import type { Session } from "@supabase/supabase-js";
 import {
   createProductPrice,
   deleteProductPrice,
   fetchDashboardRecords,
   fetchProductPrices,
+  getAuthSession,
+  getPdfSignedUrl,
+  onAuthSessionChange,
   saveDashboardRecord,
+  signInWithEmail,
+  signOutUser,
   updateProductPrice,
+  uploadPdfReport,
 } from "@/lib/supabase-client";
 
 const BASE_PATH = process.env.NEXT_PUBLIC_BASE_PATH ?? "/operaciones/tiendaspropias";
@@ -22,6 +29,7 @@ import {
   FileSpreadsheet,
   LayoutDashboard,
   Loader2,
+  LogOut,
   Pencil,
   Plus,
   Save,
@@ -183,6 +191,7 @@ type OperationData = {
   auditDate: string;
   auditScore: number;
   auditFileName: string;
+  auditFilePath?: string;
   auditFileData?: string;
   auditFindings: string[];
   auditActions: string[];
@@ -190,7 +199,7 @@ type OperationData = {
 type ClientData = { googleRating: number; weeklyReviews: number };
 type PersonRow = { id: string; name: string; role: string; status: string };
 type PeopleData = { rows: PersonRow[]; vacancies: number; fileName: string };
-type MaintenanceData = { fileName: string; fileData?: string };
+type MaintenanceData = { fileName: string; filePath?: string; fileData?: string };
 
 const stores: Record<StoreKey, { name: string; supervisor: string }> = {
   vc: { name: "Villa Crespo", supervisor: "Sasha Alfini" },
@@ -509,10 +518,31 @@ export default function Dashboard() {
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState("");
   const [updatedAt, setUpdatedAt] = useState<string>("");
+  const [session, setSession] = useState<Session | null>(null);
+  const [authReady, setAuthReady] = useState(false);
 
   useEffect(() => {
+    let active = true;
+    void getAuthSession().then((current) => {
+      if (active) {
+        setSession(current);
+        setAuthReady(true);
+      }
+    });
+    const unsubscribe = onAuthSessionChange((nextSession) => {
+      setSession(nextSession);
+      setAuthReady(true);
+    });
+    return () => {
+      active = false;
+      unsubscribe();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!session) return;
     void loadData();
-  }, [store, month, week]);
+  }, [session, store, month, week]);
   async function loadData() {
     setLoading(true);
     try {
@@ -703,6 +733,21 @@ export default function Dashboard() {
   const totalStoreSales = totals.actualSales;
   const ticket = totals.orders ? totals.actualSales / totals.orders : 0;
 
+  if (!authReady) {
+    return (
+      <main style={{ minHeight: "100vh", display: "grid", placeItems: "center", background: "#f7f3f4", color: "#5e0d1d" }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 10, fontWeight: 600 }}>
+          <Loader2 size={18} className="spin" />
+          Verificando sesión…
+        </div>
+      </main>
+    );
+  }
+
+  if (!session) {
+    return <LoginScreen />;
+  }
+
   return (
     <main className="shell">
       <aside>
@@ -728,6 +773,29 @@ export default function Dashboard() {
         <footer>
           <small>Coordinación de Operaciones</small>
           <strong>Lidya Tello</strong>
+          <div style={{ marginTop: 10, paddingTop: 10, borderTop: "1px solid rgba(255,255,255,0.16)", display: "flex", flexDirection: "column", gap: 6 }}>
+            <small style={{ opacity: 0.8, overflow: "hidden", textOverflow: "ellipsis" }}>{session.user.email}</small>
+            <button
+              type="button"
+              onClick={() => void signOutUser()}
+              style={{
+                display: "inline-flex",
+                alignItems: "center",
+                gap: 6,
+                background: "rgba(255,255,255,0.12)",
+                color: "#fff",
+                border: "none",
+                borderRadius: 6,
+                padding: "6px 10px",
+                fontSize: 12,
+                fontWeight: 600,
+                cursor: "pointer",
+              }}
+            >
+              <LogOut size={13} />
+              Cerrar sesión
+            </button>
+          </div>
         </footer>
       </aside>
       <section className="work">
@@ -863,12 +931,23 @@ export default function Dashboard() {
               data={operation}
               setData={setOperation}
               monthlyRecords={monthly}
+              store={store}
+              month={month}
+              week={week}
               onSave={() => save("operacion", operation)}
               saving={saving}
             />
           )}
           {store !== "all" && section === "mantenimiento" && (
-            <MaintenanceSection data={maintenance} setData={setMaintenance} onSave={() => save("mantenimiento", maintenance)} saving={saving} week={week} />
+            <MaintenanceSection
+              data={maintenance}
+              setData={setMaintenance}
+              onSave={() => save("mantenimiento", maintenance)}
+              saving={saving}
+              store={store}
+              month={month}
+              week={week}
+            />
           )}
           {![
             "resumen",
@@ -1170,17 +1249,29 @@ function AuditSummary({ audit }: { audit?: OperationData & { week: string } }) {
   useEffect(() => {
     const stored = (audit?.auditFindings || []).filter(Boolean).slice(0, 5);
     setFindings(stored);
-    if (!audit?.auditFileData || stored.length > 0) return;
+    if ((!audit?.auditFilePath && !audit?.auditFileData) || stored.length > 0) return;
     let active = true;
     setAnalyzing(true);
-    void fetch(audit.auditFileData)
-      .then((response) => response.blob())
-      .then((blob) => extractAuditInsights(new File([blob], audit.auditFileName || "auditoria.pdf", { type: "application/pdf" })))
-      .then((items) => { if (active) setFindings(items); })
-      .catch(() => undefined)
-      .finally(() => { if (active) setAnalyzing(false); });
+    void (async () => {
+      try {
+        const sourceUrl = audit.auditFilePath
+          ? await getPdfSignedUrl(audit.auditFilePath)
+          : audit.auditFileData;
+        if (!sourceUrl) return;
+        const response = await fetch(sourceUrl);
+        const blob = await response.blob();
+        const items = await extractAuditInsights(
+          new File([blob], audit.auditFileName || "auditoria.pdf", { type: "application/pdf" }),
+        );
+        if (active) setFindings(items);
+      } catch {
+        // Ignora errores de extraccion automatica en PDFs escaneados
+      } finally {
+        if (active) setAnalyzing(false);
+      }
+    })();
     return () => { active = false; };
-  }, [audit?.auditFileData, audit?.auditFileName]);
+  }, [audit?.auditFilePath, audit?.auditFileData, audit?.auditFileName]);
 
   if (!audit) return <div className="detail-empty">Todavía no hay una auditoría cargada en el mes.</div>;
   return (
@@ -1190,12 +1281,16 @@ function AuditSummary({ audit }: { audit?: OperationData & { week: string } }) {
           <strong>{audit.auditFileName || "Auditoría cargada"}</strong>
           <span>Semana {audit.week}{audit.auditDate ? ` · ${displayDate(audit.auditDate)}` : ""}</span>
         </div>
-                {audit.auditFileData && (
+        {(audit.auditFilePath || audit.auditFileData) && (
           <a
             href="#abrir-pdf"
             onClick={(e) => {
               e.preventDefault();
-              openPdfDataUrl(audit.auditFileData!, audit.auditFileName || "auditoria.pdf");
+              void openPdfResource({
+                path: audit.auditFilePath,
+                dataUrl: audit.auditFileData,
+                fileName: audit.auditFileName || "auditoria.pdf",
+              });
             }}
           >
             Abrir PDF
@@ -1306,7 +1401,7 @@ function Overview({
     .map((record) => ({ week: record.week, ...(JSON.parse(record.data) as OperationData) }))
     .filter((audit) => Number(audit.auditScore) > 0 || Boolean(audit.auditFileData) || Boolean(audit.auditDate))
     .sort((a, b) => Number(a.week) - Number(b.week));
-  const latestAudit = [...monthlyAudits].reverse().find((audit) => audit.auditFileData || audit.auditDate) || monthlyAudits.at(-1);
+  const latestAudit = [...monthlyAudits].reverse().find((audit) => audit.auditFilePath || audit.auditFileData || audit.auditDate) || monthlyAudits.at(-1);
   const scoredAudits = monthlyAudits.filter((audit) => Number(audit.auditScore) > 0);
   const monthlyAuditAverage = scoredAudits.length
     ? scoredAudits.reduce((sum, audit) => sum + Number(audit.auditScore), 0) / scoredAudits.length
@@ -3969,6 +4064,128 @@ function openPdfDataUrl(dataUrl: string, fileName = "documento.pdf") {
   window.setTimeout(() => URL.revokeObjectURL(blobUrl), 60_000);
 }
 
+async function openPdfResource({
+  path,
+  dataUrl,
+  fileName,
+}: {
+  path?: string;
+  dataUrl?: string;
+  fileName?: string;
+}) {
+  if (path) {
+    const signedUrl = await getPdfSignedUrl(path);
+    if (signedUrl) {
+      const opened = window.open(signedUrl, "_blank", "noopener,noreferrer");
+      if (!opened) {
+        const link = document.createElement("a");
+        link.href = signedUrl;
+        link.download = fileName || "documento.pdf";
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+      }
+      return;
+    }
+  }
+  if (dataUrl) {
+    openPdfDataUrl(dataUrl, fileName);
+  }
+}
+
+function LoginScreen() {
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState("");
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSubmitting(true);
+    setError("");
+    const res = await signInWithEmail(email.trim(), password);
+    if (!res.ok) {
+      setError(res.error || "Credenciales inválidas.");
+    }
+    setSubmitting(false);
+  };
+
+  return (
+    <main style={{ minHeight: "100vh", display: "grid", placeItems: "center", background: "#f7f3f4", padding: 20 }}>
+      <form
+        onSubmit={(e) => void handleSubmit(e)}
+        style={{
+          width: "100%",
+          maxWidth: 400,
+          background: "#fff",
+          border: "1px solid #e7dcdf",
+          borderRadius: 16,
+          padding: 28,
+          boxShadow: "0 12px 30px rgba(94, 13, 29, 0.08)",
+          display: "flex",
+          flexDirection: "column",
+          gap: 16,
+        }}
+      >
+        <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+          <img
+            src={`${BASE_PATH}/brand-reference.jpeg`}
+            alt="Mi Gusto"
+            style={{ width: 52, height: 52, borderRadius: 10, objectFit: "cover" }}
+          />
+          <div>
+            <p style={{ margin: 0, fontSize: 11, fontWeight: 700, letterSpacing: "0.08em", color: "#8b1e34" }}>
+              TIENDAS PROPIAS
+            </p>
+            <h1 style={{ margin: 0, fontSize: 20, color: "#2d0c13" }}>Tablero de Gestión</h1>
+          </div>
+        </div>
+        <label style={{ display: "flex", flexDirection: "column", gap: 6, fontSize: 13, fontWeight: 600, color: "#4a252d" }}>
+          Correo electrónico
+          <input
+            type="email"
+            required
+            value={email}
+            onChange={(e) => setEmail(e.target.value)}
+            placeholder="supervisor@migusto.com.ar"
+            style={{ border: "1px solid #d7c7cb", borderRadius: 8, padding: "10px 12px", fontSize: 14 }}
+          />
+        </label>
+        <label style={{ display: "flex", flexDirection: "column", gap: 6, fontSize: 13, fontWeight: 600, color: "#4a252d" }}>
+          Contraseña
+          <input
+            type="password"
+            required
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            placeholder="••••••••"
+            style={{ border: "1px solid #d7c7cb", borderRadius: 8, padding: "10px 12px", fontSize: 14 }}
+          />
+        </label>
+        {error && (
+          <p style={{ margin: 0, fontSize: 13, color: "#b91c1c", fontWeight: 600 }}>{error}</p>
+        )}
+        <button
+          type="submit"
+          disabled={submitting}
+          style={{
+            background: "#6e0f23",
+            color: "#fff",
+            border: "none",
+            borderRadius: 10,
+            padding: "11px 16px",
+            fontSize: 14,
+            fontWeight: 700,
+            cursor: submitting ? "wait" : "pointer",
+          }}
+        >
+          {submitting ? "Ingresando…" : "Ingresar"}
+        </button>
+      </form>
+    </main>
+  );
+}
+
 async function extractAuditInsights(file: File) {
   const pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs");
   pdfjs.GlobalWorkerOptions.workerSrc = new URL(
@@ -4085,11 +4302,26 @@ function PeopleSection({ data, setData, month, week, store, onSave, saving }: { 
   </>;
 }
 
-function MaintenanceSection({ data, setData, onSave, saving, week }: { data: MaintenanceData; setData: (d: MaintenanceData) => void; onSave: () => void; saving: boolean; week: string }) {
-  const upload = async (file: File) => setData({ fileName: file.name, fileData: await fileToDataUrl(file) });
+function MaintenanceSection({ data, setData, onSave, saving, store, month, week }: { data: MaintenanceData; setData: (d: MaintenanceData) => void; onSave: () => void; saving: boolean; store: StoreKey; month: string; week: string }) {
+  const [uploading, setUploading] = useState(false);
+  const [uploadError, setUploadError] = useState("");
+  const upload = async (file: File) => {
+    setUploading(true);
+    setUploadError("");
+    try {
+      const res = await uploadPdfReport(file, `${store}/${month}/semana-${week}/mantenimiento`);
+      if (res.error || !res.path) {
+        setUploadError(`No se pudo subir el PDF a Storage (${res.error || "error desconocido"}). Verificá que el bucket "reportes-pdf" esté creado en Supabase.`);
+        return;
+      }
+      setData({ fileName: file.name, filePath: res.path });
+    } finally {
+      setUploading(false);
+    }
+  };
   return <>
     <section className="section-head"><p className="eyebrow">MANTENIMIENTO</p><h2>Trabajos realizados · Semana {week}</h2></section>
-    <section className="panel simple-section"><p>Subí el reporte en PDF con los trabajos realizados durante la semana.</p><label className="upload-report"><Upload size={16}/>Subir reporte PDF<input type="file" accept="application/pdf,.pdf" onChange={(e) => { const f=e.target.files?.[0]; if(f) void upload(f); e.currentTarget.value = ""; }} /></label>{data.fileName && <div className="audit-file"><FileSpreadsheet size={24}/><div><strong>{data.fileName}</strong>{data.fileData && <a href="#abrir-pdf" onClick={(e) => { e.preventDefault(); openPdfDataUrl(data.fileData!, data.fileName || "mantenimiento.pdf"); }}>Abrir PDF</a>}</div></div>}<SaveButton onClick={onSave} saving={saving}/></section>
+    <section className="panel simple-section"><p>Subí el reporte en PDF con los trabajos realizados durante la semana.</p><label className={`upload-report ${uploading ? "disabled" : ""}`}><Upload size={16}/>{uploading ? "Subiendo PDF…" : "Subir reporte PDF"}<input type="file" accept="application/pdf,.pdf" disabled={uploading} onChange={(e) => { const f=e.target.files?.[0]; if(f) void upload(f); e.currentTarget.value = ""; }} /></label>{uploadError && <p className="loaded-file" style={{ color: "#b91c1c", fontWeight: 600 }}>{uploadError}</p>}{data.fileName && <div className="audit-file"><FileSpreadsheet size={24}/><div><strong>{data.fileName}</strong>{(data.filePath || data.fileData) && <a href="#abrir-pdf" onClick={(e) => { e.preventDefault(); void openPdfResource({ path: data.filePath, dataUrl: data.fileData, fileName: data.fileName || "mantenimiento.pdf" }); }}>Abrir PDF</a>}</div></div>}<SaveButton onClick={onSave} saving={saving}/></section>
   </>;
 }
 
@@ -4097,16 +4329,23 @@ function OperationSection({
   data,
   setData,
   monthlyRecords,
+  store,
+  month,
+  week,
   onSave,
   saving,
 }: {
   data: OperationData;
   setData: (d: OperationData) => void;
   monthlyRecords: SavedRecord[];
+  store: StoreKey;
+  month: string;
+  week: string;
   onSave: () => void;
   saving: boolean;
 }) {
   const [processing, setProcessing] = useState(false);
+  const [uploadError, setUploadError] = useState("");
   const monthAudits = monthlyRecords
     .filter((record) => record.section === "operacion")
     .map((record) => ({ week: record.week, ...(JSON.parse(record.data) as OperationData) }))
@@ -4114,7 +4353,13 @@ function OperationSection({
     .sort((a, b) => Number(a.week) - Number(b.week));
   const upload = async (file: File) => {
     setProcessing(true);
+    setUploadError("");
     try {
+      const storageRes = await uploadPdfReport(file, `${store}/${month}/semana-${week}/auditoria`);
+      if (storageRes.error || !storageRes.path) {
+        setUploadError(`No se pudo subir el PDF a Storage (${storageRes.error || "error desconocido"}). Verificá que el bucket "reportes-pdf" esté creado en Supabase.`);
+        return;
+      }
       let findings: string[] = [];
       try {
         findings = await extractAuditInsights(file);
@@ -4124,7 +4369,8 @@ function OperationSection({
       setData({
         ...data,
         auditFileName: file.name,
-        auditFileData: await fileToDataUrl(file),
+        auditFilePath: storageRes.path,
+        auditFileData: undefined,
         auditFindings: findings,
         auditActions: [],
       });
@@ -4180,6 +4426,9 @@ function OperationSection({
             </label>
           </div>
         </div>
+        {uploadError && (
+          <p className="loaded-file" style={{ color: "#b91c1c", fontWeight: 600 }}>{uploadError}</p>
+        )}
         {data.auditFileName ? (
           <div className="audit-file">
             <FileSpreadsheet size={24} />
@@ -4188,12 +4437,16 @@ function OperationSection({
               <span>
                 {data.auditScore ? `${data.auditScore.toFixed(1)}% · ${data.auditScore >= 85 ? "Aprobado" : "Desaprobado"}` : "PDF cargado · nota pendiente"}
               </span>
-                            {data.auditFileData && (
+              {(data.auditFilePath || data.auditFileData) && (
                 <a
                   href="#abrir-pdf"
                   onClick={(e) => {
                     e.preventDefault();
-                    openPdfDataUrl(data.auditFileData!, data.auditFileName || "auditoria.pdf");
+                    void openPdfResource({
+                      path: data.auditFilePath,
+                      dataUrl: data.auditFileData,
+                      fileName: data.auditFileName || "auditoria.pdf",
+                    });
                   }}
                 >
                   Abrir PDF
@@ -4231,17 +4484,21 @@ function OperationSection({
               <div key={`${audit.week}-${audit.auditDate}-${audit.auditFileName}`}>
                 <span>Semana {audit.week} · {audit.auditDate ? displayDate(audit.auditDate) : "Sin fecha"}</span>
                 <strong>{audit.auditScore > 0 ? `${audit.auditScore.toFixed(1)}%` : "Nota pendiente"}</strong>
-                        {audit.auditFileData && (
-          <a
-            href="#abrir-pdf"
-            onClick={(e) => {
-              e.preventDefault();
-              openPdfDataUrl(audit.auditFileData!, audit.auditFileName || "auditoria.pdf");
-            }}
-          >
-            Abrir PDF
-          </a>
-        )}
+                {(audit.auditFilePath || audit.auditFileData) && (
+                  <a
+                    href="#abrir-pdf"
+                    onClick={(e) => {
+                      e.preventDefault();
+                      void openPdfResource({
+                        path: audit.auditFilePath,
+                        dataUrl: audit.auditFileData,
+                        fileName: audit.auditFileName || "auditoria.pdf",
+                      });
+                    }}
+                  >
+                    Abrir PDF
+                  </a>
+                )}
               </div>
             ))}
           </div>

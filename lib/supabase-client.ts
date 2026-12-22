@@ -1,9 +1,10 @@
 "use client";
 
-import { createClient, type SupabaseClient } from "@supabase/supabase-js";
+import { createClient, type Session, type SupabaseClient } from "@supabase/supabase-js";
 
 const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL;
 const SUPABASE_KEY = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+const PDF_BUCKET = "reportes-pdf";
 
 let client: SupabaseClient | null = null;
 
@@ -15,10 +16,70 @@ function sb(): SupabaseClient {
   }
   if (!client) {
     client = createClient(SUPABASE_URL, SUPABASE_KEY, {
-      auth: { persistSession: false, autoRefreshToken: false },
+      auth: { persistSession: true, autoRefreshToken: true },
     });
   }
   return client;
+}
+
+export async function getAuthSession(): Promise<Session | null> {
+  const { data } = await sb().auth.getSession();
+  return data.session;
+}
+
+export function onAuthSessionChange(callback: (session: Session | null) => void) {
+  const { data } = sb().auth.onAuthStateChange((_event, session) => {
+    callback(session);
+  });
+  return () => data.subscription.unsubscribe();
+}
+
+export async function signInWithEmail(
+  email: string,
+  password: string,
+): Promise<{ ok: boolean; error?: string }> {
+  const { error } = await sb().auth.signInWithPassword({ email, password });
+  if (error) {
+    return { ok: false, error: error.message };
+  }
+  return { ok: true };
+}
+
+export async function signOutUser(): Promise<void> {
+  await sb().auth.signOut();
+}
+
+export async function uploadPdfReport(
+  file: File,
+  folder: string,
+): Promise<{ path?: string; error?: string }> {
+  const safeName = file.name
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[^a-zA-Z0-9._-]+/g, "_");
+  const path = `${folder}/${Date.now()}-${safeName}`;
+  const { error } = await sb()
+    .storage.from(PDF_BUCKET)
+    .upload(path, file, {
+      contentType: file.type || "application/pdf",
+      upsert: false,
+    });
+  if (error) {
+    console.error("Error subiendo PDF a Storage:", error);
+    return { error: error.message };
+  }
+  return { path };
+}
+
+export async function getPdfSignedUrl(path: string): Promise<string | null> {
+  const { data, error } = await sb()
+    .storage.from(PDF_BUCKET)
+    .createSignedUrl(path, 3600);
+  if (error || !data?.signedUrl) {
+    console.error("Error generando URL firmada de PDF:", error);
+    return null;
+  }
+  return data.signedUrl;
 }
 
 export type DashboardRecordRow = {
